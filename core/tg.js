@@ -144,6 +144,14 @@ async function startTG(onMessage, onFile) {
         userId, platform: "tg", text, isGroup: false, senderName, senderUser,
         reply: isMenu ? editReply : normalReply,
         replyFile: cbReplyFile,
+        editMessage: async (messageId, text, extra) => {
+          try {
+            return await ctx.api.editMessageText(ctx.chat.id, messageId, String(text).slice(0, 4000), { ...(extra || {}) });
+          } catch (e) {
+            if (/message is not modified/i.test(e.message || "")) return true;
+            throw e;
+          }
+        },
         viaButton: true,
       });
     } catch (e) { log.error("callback TG: " + e.message); }
@@ -251,6 +259,14 @@ async function startTG(onMessage, onFile) {
             else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
           }
           else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
+        },
+        editMessage: async (messageId, text, extra) => {
+          try {
+            return await ctx.api.editMessageText(ctx.chat.id, messageId, String(text).slice(0, 4000), { ...(extra || {}) });
+          } catch (e) {
+            if (/message is not modified/i.test(e.message || "")) return true;
+            throw e;
+          }
         },
         sendAlbum: async (items) => {
           

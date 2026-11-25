@@ -1,6 +1,6 @@
 "use strict";
 
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -33,7 +33,39 @@ function run(cmd, args, timeoutMs = 300000) {
   });
 }
 
-async function tiktokFallback(url) {
+function runWithProgress(cmd, args, timeoutMs, onProgress) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { timeout: timeoutMs });
+    let out = "";
+    let err = "";
+    let lastPct = -1;
+    const feed = (chunk) => {
+      const s = String(chunk);
+      err += s;
+      if (!onProgress) return;
+      for (const line of s.split(/[\r\n]+/)) {
+        const m = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+        if (m) {
+          const p = Math.floor(Number(m[1]));
+          if (p !== lastPct) { lastPct = p; try { onProgress(p); } catch {} }
+        }
+      }
+    };
+    child.stdout.on("data", (d) => { out += String(d); });
+    child.stderr.on("data", feed);
+    child.on("error", (e) => reject(e));
+    child.on("close", (code) => {
+      if (code === 0) return resolve(out);
+      const lines = String(err || "").split("\n");
+      const useful = lines.filter((l) => /^(ERROR|WARNING)/.test(l.trim())).join(" ").slice(0, 250)
+        || lines.filter((l) => l.trim() && !/^\s*(File |Traceback)/.test(l)).slice(-2).join(" ").slice(0, 250)
+        || ("exit " + code);
+      reject(new Error(useful));
+    });
+  });
+}
+
+async function tiktokFallback(url, onProgress) {
   // Pakai global fetch (ikut proxy cloud ini); https.get langsung tidak lewat proxy dan gagal.
   // tikwm lambat dari sini, beri waktu 45 detik.
   const api = "https://www.tikwm.com/api/?url=" + encodeURIComponent(url);
@@ -54,7 +86,20 @@ async function tiktokFallback(url) {
   try {
     const r = await fetch(play, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.tikwm.com/" }, signal: ctl2.signal });
     if (!r.ok) throw new Error("tikwm unduh gagal (" + r.status + ")");
-    fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+    const total = Number(r.headers.get("content-length") || 0) || null;
+    const reader = r.body.getReader();
+    const chunks = [];
+    let done = 0;
+    for (;;) {
+      const { done: d, value } = await reader.read();
+      if (d) break;
+      chunks.push(value);
+      done += value.length;
+      if (onProgress && total) {
+        try { onProgress(Math.floor((done / total) * 100)); } catch {}
+      }
+    }
+    fs.writeFileSync(dest, Buffer.concat(chunks));
   } finally { clearTimeout(t2); }
   if (fs.statSync(dest).size > MAX_BYTES) {
     safeUnlink(dest);
@@ -63,17 +108,13 @@ async function tiktokFallback(url) {
   return dest;
 }
 
-async function download(url, asMp3) {
+async function download(url, asMp3, onProgress) {
   fs.mkdirSync(TMP, { recursive: true });
   const tpl = path.join(TMP, "%(id)s.%(ext)s");
-  // Penting di cloud ini:
-  // - --impersonate chrome MEMATIKAN yt-dlp lewat proxy (curl_cffi + proxy tidak cocok,
-  //   YouTube langsung "Remote end closed"). Tanpa impersonate, YouTube jalan.
-  // - --js-runtimes deno: deno tidak terpasang; pakai node yang sudah ada.
-  // - --proxy: yt-dlp tidak selalu membaca env proxy; paksa dari env.
   const proxy = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   const base = [
     "--no-playlist",
+    "--newline",
     "--retries", "3",
     ...(proxy ? ["--proxy", proxy] : []),
     "--js-runtimes", "node",
@@ -86,10 +127,10 @@ async function download(url, asMp3) {
     ? [...base, "-x", "--audio-format", "mp3", "--audio-quality", "0", url]
     : [...base, "-f", "bv*[filesize<150M]+ba/b[filesize<150M]/b", url];
   try {
-    await run("yt-dlp", args);
+    await runWithProgress("yt-dlp", args, 300000, onProgress);
   } catch (e) {
     if (/tiktok\.com|vt\.tiktok|vm\.tiktok/i.test(url)) {
-      try { return await tiktokFallback(url); }
+      try { return await tiktokFallback(url, onProgress); }
       catch (e2) { throw new Error(e.message + " | cadangan: " + e2.message); }
     }
     throw e;

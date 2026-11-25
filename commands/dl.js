@@ -80,6 +80,37 @@ async function downloadToTmp(url, name) {
   fs.writeFileSync(dest, buf);
   return dest;
 }
+async function progressStart(ctx, label) {
+  const canEdit = typeof ctx.editMessage === "function";
+  let msgId = null;
+  let lastPct = -1;
+  let lastEdit = 0;
+  const send = async (text) => {
+    try {
+      const m = await ctx.reply({ noBack: true, text });
+      if (m && m.message_id) msgId = m.message_id;
+    } catch {}
+  };
+  await send("⏳ " + label + " — 0%");
+  if (!msgId) await send("⏳ " + label + "...");
+  return {
+    update(pct) {
+      const p = Math.max(0, Math.min(100, Math.floor(Number(pct) || 0)));
+      if (!canEdit || !msgId || p === lastPct) return;
+      const now = Date.now();
+      if (p < 100 && now - lastEdit < 1500) return;
+      lastPct = p;
+      lastEdit = now;
+      ctx.editMessage(msgId, "⏳ " + label + " — " + p + "%").catch(() => {});
+    },
+    async finish(text) {
+      if (canEdit && msgId) {
+        try { await ctx.editMessage(msgId, text); return; } catch {}
+      }
+      await ctx.reply(text);
+    },
+  };
+}
 const UA = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" };
 async function fetchText(url, timeoutMs = 30000, extraHeaders = {}) {
   const ctl = new AbortController();
@@ -321,17 +352,37 @@ async function nekoGenreSendPage(ctx, storeId, botPage) {
 // Unduh video dari link tonton lewat yt-dlp (impersonate chrome untuk Cloudflare).
 // Beda dengan dl.download: yang itu tanpa impersonate (YouTube mati kalau pakai
 // impersonate lewat proxy ini), sedangkan host stream Nekopoi justru butuh itu.
-function ytdlpStreamDownload(url, outBase) {
+function ytdlpStreamDownload(url, outBase, onProgress) {
   const proxy = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   const args = [
     ...(proxy ? ["--proxy", proxy] : []),
-    "--impersonate", "chrome", "--js-runtimes", "node", "--no-warnings",
+    "--impersonate", "chrome", "--js-runtimes", "node", "--no-warnings", "--newline",
     "-f", "best[height<=720]/best", "-o", outBase + ".%(ext)s", url,
   ];
   return new Promise((resolve, reject) => {
-    const { execFile } = require("child_process");
-    execFile("yt-dlp", args, { timeout: 600000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(((stderr || "") + (stdout || "")).slice(-300) || err.message));
+    const { spawn } = require("child_process");
+    const child = spawn("yt-dlp", args, { timeout: 600000 });
+    let err = "";
+    let out = "";
+    let lastPct = -1;
+    const feed = (chunk) => {
+      const s = String(chunk);
+      err += s;
+      if (err.length > 20000) err = err.slice(-20000);
+      if (!onProgress) return;
+      for (const line of s.split(/[\r\n]+/)) {
+        const m = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+        if (m) {
+          const p = Math.floor(Number(m[1]));
+          if (p !== lastPct) { lastPct = p; try { onProgress(p); } catch {} }
+        }
+      }
+    };
+    child.stdout.on("data", (d) => { out += String(d); if (out.length > 20000) out = out.slice(-20000); });
+    child.stderr.on("data", feed);
+    child.on("error", (e) => reject(e));
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(((err || "") + (out || "")).slice(-300) || ("exit " + code)));
       const files = fs.readdirSync(path.dirname(outBase)).filter((f) => f.startsWith(path.basename(outBase) + "."));
       const got = files.map((f) => path.join(path.dirname(outBase), f)).find((f) => fs.existsSync(f) && fs.statSync(f).size > 0);
       if (!got) return reject(new Error("yt-dlp selesai tapi file tidak ketemu"));
@@ -358,8 +409,15 @@ async function resolveOuoViaHelper(url) {
   });
 }
 async function resolveOuo(url) {
-  try { return await resolveOuoViaHelper(url); }
-  catch (e) { console.error("[neko] ouo helper gagal, coba fetch biasa:", String(e.message || e).slice(0, 100)); }
+  let lastErr = null;
+  for (let i = 0; i < 3; i++) {
+    try { return await resolveOuoViaHelper(url); }
+    catch (e) {
+      lastErr = e;
+      if (i < 2) await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  console.error("[neko] ouo helper gagal 3x, coba fetch biasa:", String((lastErr && lastErr.message) || lastErr).slice(0, 100));
   const r = await fetch(url, { headers: UA, redirect: "manual", signal: AbortSignal.timeout(20000) });
   if (r.status >= 300 && r.status < 400) {
     const loc = r.headers.get("location");
@@ -424,40 +482,43 @@ async function sendVideoFile(ctx, file, caption) {
   });
   const parts = fs.readdirSync(path.dirname(base)).filter((f) => f.startsWith(path.basename(base) + "-") && f.endsWith(".mp4")).sort();
   if (!parts.length) throw new Error("pemotongan video gagal");
-  for (let i = 0; i < parts.length; i++) {
-    const p = path.join(path.dirname(base), parts[i]);
-    try { await replyFile(p, caption + " — Bagian " + (i + 1) + "/" + parts.length); }
-    finally { dl.safeUnlink(p); }
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const p = path.join(path.dirname(base), parts[i]);
+      try { await replyFile(p, caption + " — Bagian " + (i + 1) + "/" + parts.length); }
+      finally { dl.safeUnlink(p); }
+    }
+  } catch (e) {
+    for (const f of parts) dl.safeUnlink(path.join(path.dirname(base), f));
+    throw e;
   }
   return parts.length;
 }
 // Unduh satu episode Nekopoi lalu kirim videonya.
 // Urutan: link tonton (yt-dlp) -> link download 720p (Pixeldrain/GoFile/Mp4Upload).
 async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
-  const { reply } = ctx;
   const safeTitle = String(epTitle || "episode").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "episode";
-  await reply("Mengunduh " + epTitle + ", tunggu... (video bisa besar, sabar ya)");
+  const prog = await progressStart(ctx, "Mengunduh " + epTitle);
   let file = null;
   try {
     const epHtml = await fetchText(epUrl);
-    // 1) Link tonton (stream) dulu — cara yang diminta.
     const streams = nekoEpisodeStreams(epHtml);
     const errs = [];
     for (const s of streams) {
       try {
         fs.mkdirSync(TMP, { recursive: true });
         const base = path.join(TMP, "neko-" + Date.now());
-        file = await ytdlpStreamDownload(s, base);
+        file = await ytdlpStreamDownload(s, base, (p) => prog.update(p));
+        await prog.finish("✅ Selesai, mengirim...");
         const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
         dl.safeUnlink(file); file = null;
         return "done (" + n + " bagian)";
       } catch (e) { errs.push(s + ": " + String(e.message || e).slice(0, 100)); }
     }
-    // 2) Fallback: link download per kualitas, utamakan 720p.
     const groups = nekoEpisodeDownloads(epHtml);
-    const g720 = groups.find((g) => /720p/.test(g.quality)) || groups.find((g) => /480p/.test(g.quality)) || groups[0];
-    if (g720) {
-      const hosts = [...g720.links].sort((a, b) => {
+    const ordered = groups.filter((g) => /360p/i.test(g.quality));
+    for (const g of ordered) {
+      const hosts = [...g.links].sort((a, b) => {
         const rank = (n) => /pixeldrain/i.test(n) ? 0 : /gofile/i.test(n) ? 1 : /mp4upload/i.test(n) ? 2 : 3;
         return rank(a.name) - rank(b.name);
       });
@@ -466,41 +527,46 @@ async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
           const target = await resolveOuo(h.url);
           if (/pixeldrain\.com/i.test(target)) {
             const r = await resolvePixelDrain(target);
-            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4", r.referer);
+            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4", r.referer, (p) => prog.update(p));
             file = dest;
+            await prog.finish("✅ Selesai, mengirim...");
             const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
             dl.safeUnlink(file); file = null;
             return "done (" + n + " bagian)";
           }
           if (/gofile\.io/i.test(target)) {
             const r = await resolveGoFile(target);
-            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4");
+            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4", null, (p) => prog.update(p));
             file = dest;
+            await prog.finish("✅ Selesai, mengirim...");
             const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
             dl.safeUnlink(file); file = null;
             return "done (" + n + " bagian)";
           }
           if (/mp4upload\.com/i.test(target)) {
             const r = await resolveMp4Upload(target);
-            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4");
+            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4", null, (p) => prog.update(p));
             file = dest;
+            await prog.finish("✅ Selesai, mengirim...");
             const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
             dl.safeUnlink(file); file = null;
             return "done (" + n + " bagian)";
           }
           errs.push(h.name + ": host tidak dikenal (" + target.slice(0, 60) + ")");
-        } catch (e) { errs.push(h.name + ": " + String(e.message || e).slice(0, 100)); }
+        } catch (e) { errs.push(g.quality + " " + h.name + ": " + String(e.message || e).slice(0, 100)); }
       }
     }
     console.error("[neko] semua jalur gagal untuk " + epUrl + ":\n" + errs.join("\n"));
-    return reply("Video episode ini belum bisa diunduh dari server ini.\n\nYang sudah dicoba:\n• Link tonton (Server 1-3): diblokir Cloudflare / koneksi diputus dari server ini\n• Link download (ouo.io): tidak bisa di-resolve dari server ini\n\nDi VPS biasa kedua jalur itu umumnya jalan. Sementara ini, tonton/unduh langsung:\n" + epUrl);
+    await prog.finish("Video episode ini belum bisa diunduh dari server ini.\n\nYang sudah dicoba:\n• Link tonton (Server 1-3): diblokir Cloudflare / koneksi diputus dari server ini\n• Link download (ouo.io): tidak bisa di-resolve dari server ini\n\nDi VPS biasa kedua jalur itu umumnya jalan. Sementara ini, tonton/unduh langsung:\n" + epUrl);
+    return;
   } catch (e) {
     if (file) dl.safeUnlink(file);
-    return reply("Gagal unduh episode: " + String(e.message || e).slice(0, 150) + "\nLink episode: " + epUrl);
+    await prog.finish("Gagal unduh episode: " + String(e.message || e).slice(0, 150) + "\nLink episode: " + epUrl);
+    return;
   }
 }
 // Unduh file langsung ke tmp dengan resume per-chunk (dipakai fallback Nekopoi).
-async function downloadDirectFileRaw(fileUrl, fileName, referer) {
+async function downloadDirectFileRaw(fileUrl, fileName, referer, onProgress) {
   fs.mkdirSync(TMP, { recursive: true });
   const dest = path.join(TMP, fileName);
   const headers = { ...UA, ...(referer ? { Referer: referer } : {}) };
@@ -520,9 +586,15 @@ async function downloadDirectFileRaw(fileUrl, fileName, referer) {
         const chunk = await fetchRangeCollect(fileUrl, headers, done, end);
         if (chunk.length) { ws.write(chunk); done += chunk.length; got = chunk.length; }
       }
+      if (onProgress && total) {
+        try { onProgress(Math.floor((done / total) * 100)); } catch {}
+      }
       if (got === 0) throw new Error("unduhan terpotong di " + done + " byte (proxy memutus koneksi)");
       if (total === null && got < 256 * 1024) break;
     }
+  } catch (e) {
+    dl.safeUnlink(dest);
+    throw e;
   } finally { ws.end(); }
   await new Promise((r) => ws.on("finish", r));
   return dest;
@@ -549,9 +621,9 @@ async function fetchRangeCollect(url, headers, start, end) {
 // Jalur cepat dulu; kalau badan terpotong (proxy memutus), lanjutkan per 256 KB
 // dengan Range + retry sampai lengkap.
 async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
-  const { reply, replyFile } = ctx;
+  const { replyFile } = ctx;
   const safeName = String(fileName || "file").replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) || "file";
-  await reply("Mengunduh file: " + safeName + ", tunggu...");
+  const prog = await progressStart(ctx, "Mengunduh file: " + safeName);
   const headers = { ...UA, ...(opts.referer ? { Referer: opts.referer } : {}) };
   let dest = null;
   try {
@@ -589,6 +661,7 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
           }
           if (got < end - start + 1) throw new Error("unduhan terputus di byte " + (start + got) + " dari " + total + " (server/proxy memutus koneksi)");
           start = end + 1;
+          prog.update(Math.floor((start / total) * 100));
         }
       }
     } finally { fs.closeSync(fd); }
@@ -599,8 +672,12 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
       const head = fs.readFileSync(dest, "utf8").slice(0, 200).toLowerCase();
       if (head.includes("<html")) throw new Error("server mengembalikan halaman web, bukan file. File mungkin butuh konfirmasi/izin.");
     }
+    await prog.finish("✅ Selesai, mengirim...");
     await replyFile(dest, caption || ("File: " + safeName));
     return "done";
+  } catch (e) {
+    await prog.finish("❌ Gagal, mencoba cara lain...");
+    throw e;
   } finally { dl.safeUnlink(dest); }
 }
 
@@ -715,13 +792,12 @@ async function doDownload(ctx, url, asMp3, rangeText) {
     range = dl.parseRange(rangeText);
     if (!range) return reply("Rentang tidak valid. Contoh: /potong <link> 0:30-1:30  atau  /mp3 <link> 90-150");
   }
-  await reply(range ? "Mengunduh + memotong, tunggu..." : "Mengunduh, tunggu...");
+  const prog = await progressStart(ctx, range ? "Mengunduh + memotong" : "Mengunduh");
   let file = null;
   let extra = null;
   try {
-    // asMp3=false -> video/file asli, asMp3=true -> diekstrak jadi MP3.
-    // (Kode lama selalu memaksa MP3 di sini, jadi /dl video malah jadi audio.)
-    file = await dl.download(url, asMp3);
+    file = await dl.download(url, asMp3, (p) => prog.update(p));
+    await prog.finish(range ? "✅ Selesai, memotong..." : "✅ Selesai, mengirim...");
     if (range) {
       extra = await dl.trimAudio(file, range);
       await replyFile(extra, "Hasil potongan MP3.");
@@ -738,7 +814,7 @@ async function doDownload(ctx, url, asMp3, rangeText) {
     else if (/unsupported url|no video|empty|nothing to download/i.test(raw)) msg = "Link tidak dikenali / video tidak ketemu. Pastikan link video langsung.";
     else if (/429|too many requests/i.test(raw)) msg = "Server sosmed batasi (rate-limit). Tunggu 1-2 menit lalu kirim ulang linknya.";
     else if (/file tidak ketemu|larger than|max-filesize/i.test(raw)) msg = "Video terlalu besar (di atas 150 MB) atau gagal diambil.";
-    await reply("Gagal: " + msg);
+    await prog.finish("❌ Gagal: " + msg);
   } finally {
     dl.safeUnlink(file);
     dl.safeUnlink(extra);

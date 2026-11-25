@@ -501,6 +501,7 @@ const HELP = "```" + `MENU ELAINA BOT
 Owner: /owner` + "```";
 
 async function main() {
+  try { require("./services/downloader").cleanupTmp(); } catch {}
   setInterval(() => { try { store.sweepExpired(); } catch {} }, 60 * 1000);
   const { startTG } = require("./core/tg");
   const tgBot = await startTG(onMessage, onFile);
