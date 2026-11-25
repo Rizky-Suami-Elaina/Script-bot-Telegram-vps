@@ -19,6 +19,7 @@ status_tools() {
     if command -v "$b" >/dev/null 2>&1; then ok "$b : $(command -v "$b")";
     else hilang "$b : belum terpasang"; fi
   done
+  python3 -c "import curl_cffi" 2>/dev/null && ok "curl_cffi : terpasang" || hilang "curl_cffi : belum terpasang"
   echo ""
   if [ -f .env ]; then
     grep -q "^BOT_TOKEN=.\+" .env 2>/dev/null && ok "BOT_TOKEN terisi" || hilang "BOT_TOKEN kosong"
@@ -38,9 +39,10 @@ pasang_semua() {
   fi
   command -v node >/dev/null 2>&1 || export PATH="$HOME/.hermes/tools/node-26.7.0-linux-x64/bin:$PATH"
   npm install || { echo "npm install gagal."; return 1; }
-  sudo apt install -y ffmpeg poppler-utils curl python3
+  sudo apt install -y ffmpeg poppler-utils curl python3 python3-pip
   sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
   sudo chmod +x /usr/local/bin/yt-dlp
+  sudo pip3 install --break-system-packages curl_cffi || echo "Pasang curl_cffi gagal."
   echo ""
   status_tools
   echo "Setup awal selesai."
@@ -87,7 +89,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=$(pwd)
 ExecStart=$(command -v node) $(pwd)/index.js
-Restart=on-failure
+Restart=always
 RestartSec=5
 MemoryHigh=300M
 MemoryMax=450M
