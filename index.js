@@ -95,17 +95,18 @@ async function onMessage(ctx) {
     if (/^\/ping(\s|$)/i.test(text)) return reply("Hidup! Bot WA+Telegram AI.");
     return reply("ID kamu: " + userId);
   }
-  if (/^\/(help|menu)(\s|$)/i.test(text)) return reply(HELP);
+  if (/^\/(help|menu)(\s|$)/i.test(text)) return reply({ text: MENU_MAIN_TEXT, buttons: MENU_BUTTONS });
   if (/^\/panduan(\s|$)/i.test(text)) {
     const arg = text.split(/\s+/)[1] || "";
     const key = (arg.match(/^(\d)$/) || [])[1];
     const body = key && GUIDE[key] ? GUIDE[key] : GUIDE_ALL;
-    return reply("```" + body + "```");
+    const buttons = key === "1" ? MENU_1_BUTTONS : key === "2" ? MENU_2_BUTTONS : key === "3" ? MENU_3_BUTTONS : key === "4" ? MENU_4_BUTTONS : key === "5" ? MENU_5_BUTTONS : key === "7" ? MENU_7_BUTTONS : MENU_BACK_BUTTON;
+    return reply({ text: "```" + body + "```", buttons });
   }
-  if (/^\/start(\s|$)/i.test(text)) return reply(`👋 *Halo, selamat datang di Elaina Bot!*\n━━━━━━━━━━━━━━━\n🤖 Asisten AI + downloader + tools serba bisa.\n\n📖 Ketik /menu untuk daftar perintah lengkap.\n⚙️ Owner: ketik /ai setup untuk hubungkan AI-mu.`);
+  if (/^\/start(\s|$)/i.test(text)) return reply({ text: MENU_MAIN_TEXT, buttons: MENU_BUTTONS });
 
   const aiQ = text.replace(/^\/ai\s*/i, "");
-  if (/^\/ai(\s|$)/i.test(text) && aiQ && !/^(setup|status|ganti|reset)\b/i.test(aiQ)) {
+  if (/^\/ai(\s|$)/i.test(text) && aiQ && !/^(setup_pilih|setup|status|ganti|reset)\b/i.test(aiQ)) {
     try { await chatReply(ctx, aiQ); }
     catch (e) { await reply("AI error: " + e.message); }
     return;
@@ -261,13 +262,20 @@ Kalau mau tanya lanjutan soal file itu:
   2. ketik /tanya apa isi kesimpulannya?
 File disimpan 3 menit, maks 150 MB, APK ditolak.`,
   2: `[2] Download dan Musik
-/dl <link>
-  contoh: /dl https://youtu.be/xxxx
-  atau cukup kirim link-nya (bot auto deteksi)
-  Dukung: YouTube, TikTok, IG, FB, X.
+/dl <link>  unduh video apa pun
+/mp3 <link>  unduh jadi MP3
+/potong <link> 0:30-1:30  potong audio
+Atau cukup kirim link-nya (bot auto deteksi).
 
-/mp3 <link>
-  atau kirim link YouTube lalu tulis: jadi mp3`,
+YouTube: /ytv <url> video, /yta <url> MP3
+TikTok: /tiktok <url>, /ttimg <url> foto, /playtiktok <kata kunci>
+Instagram: /ig <url>, /igstory <username>, /ighighlight <username>
+Facebook: /fb <url> | Twitter/X: /x <url>
+Threads: /threads <url> | CapCut: /capcut <url>
+Spotify: /spotify <link/judul> | Apple Music: /applemusic <judul>
+File: /gdrive, /mf, /terabox, /pd, /krakendl, /sfile down <url>
+Lainnya: /pin2 <url>, /pixiv <kata kunci>, /wattpadsearch <judul>, /moewalls <kata kunci>, /nekopoi <judul>, /fetch <link>
+/dlhelp <nama>  cara pakai, contoh: /dlhelp tiktok`,
   3: `[3] Tools
 /kalk 12*8+5        kalkulator
 /cuaca Jakarta      cuaca terkini
@@ -346,6 +354,88 @@ Owner saja:
 
 const GUIDE_ALL = Object.keys(GUIDE).sort().map((k) => GUIDE[k]).join("\n\n");
 
+// Menu tombol Telegram — layout 2 kolom, 1 tombol per kategori.
+// Callback "menu:<n>" dibuka di core/tg.js dan mengedit pesan yang sama.
+const MENU_BUTTONS = [
+  [{ text: "🤖 AI & File", data: "menu:1" }, { text: "⬇️ Download", data: "menu:2" }],
+  [{ text: "🛠️ Tools", data: "menu:3" }, { text: "🎌 Fun & Anime", data: "menu:4" }],
+  [{ text: "⏰ Pengingat", data: "menu:5" }, { text: "👥 Admin Grup", data: "menu:6" }],
+  [{ text: "✨ Lainnya", data: "menu:7" }],
+  [{ text: "⚙️ Setup AI", data: "menu:ai" }],
+];
+const MENU_BACK_BUTTON = [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]];
+// Sub-tombol di dalam kategori [2] Download — semua 28 downloader Elaina-MD2.
+// Callback "dl:<key>" dibuka di core/tg.js -> "/dlhelp <key>" (pesan baru, menu tetap bisa diklik).
+const MENU_1_BUTTONS = [
+  [{ text: "⚙️ Setup AI", data: "cmd:aisetup" }, { text: "📊 Status AI", data: "cmd:aistatus" }],
+  [{ text: "🔄 Ganti Model", data: "cmd:aiganti" }, { text: "❓ Tanya File", data: "cmd:tanya" }],
+  [{ text: "🧹 Hapus Riwayat", data: "cmd:lupa" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+const MENU_2_BUTTONS = [
+  [{ text: "🎬 YouTube Video", data: "dl:ytv" }, { text: "🎵 YouTube MP3", data: "dl:yta" }],
+  [{ text: "🎵 TikTok", data: "dl:tiktok" }, { text: "🖼️ TikTok Foto", data: "dl:ttimg" }],
+  [{ text: "🔍 Play TikTok", data: "dl:playtiktok" }, { text: "📸 Instagram", data: "dl:ig" }],
+  [{ text: "📖 IG Story", data: "dl:igstory" }, { text: "✨ IG Highlight", data: "dl:ighighlight" }],
+  [{ text: "👍 Facebook", data: "dl:fb" }, { text: "🐦 Twitter / X", data: "dl:twitter" }],
+  [{ text: "🧵 Threads", data: "dl:threads" }, { text: "✂️ CapCut", data: "dl:capcut" }],
+  [{ text: "🟢 Spotify", data: "dl:spotify" }, { text: "🍎 Apple Music", data: "dl:applemusic" }],
+  [{ text: "💾 GDrive", data: "dl:gdrive" }, { text: "📁 MediaFire", data: "dl:mediafire" }],
+  [{ text: "📦 Terabox", data: "dl:terabox" }, { text: "🗂️ PixelDrain", data: "dl:pixeldrain" }],
+  [{ text: "🔗 KrakenFiles", data: "dl:krakendl" }, { text: "📄 Sfile", data: "dl:sfile" }],
+  [{ text: "📌 Pinterest", data: "dl:pinterest" }, { text: "🎨 Pixiv", data: "dl:pixiv" }],
+  [{ text: "📚 Wattpad", data: "dl:wattpad" }, { text: "🖼️ MoeWalls", data: "dl:moewalls" }],
+  [{ text: "📖 Nekopoi", data: "dl:nekopoi" }, { text: "📥 Fetch Link", data: "dl:fetch" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+// Sub-tombol di dalam kategori [7] Lainnya — 2 kolom, rapi.
+// Callback "cmd:<nama>" dibuka di core/tg.js dan dikirim sebagai pesan baru,
+// supaya menu Lainnya-nya tetap bisa diklik lagi.
+const MENU_3_BUTTONS = [
+  [{ text: "🧮 Kalkulator", data: "cmd:kalk" }, { text: "🌤️ Cuaca", data: "cmd:cuaca" }],
+  [{ text: "🔤 Translate", data: "cmd:tr" }, { text: "📖 Wikipedia", data: "cmd:wiki" }],
+  [{ text: "🔳 QR", data: "cmd:qr" }, { text: "🔗 Perpendek URL", data: "cmd:short" }],
+  [{ text: "🕐 Jam", data: "cmd:jam" }, { text: "🕌 Sholat", data: "cmd:sholat" }],
+  [{ text: "🌋 Gempa", data: "cmd:gempa" }, { text: "💱 Kurs", data: "cmd:kurs" }],
+  [{ text: "⚖️ BMI", data: "cmd:bmi" }, { text: "🎂 Umur", data: "cmd:umur" }],
+  [{ text: "📿 Quran", data: "cmd:quran" }, { text: "🌍 IP", data: "cmd:ip" }],
+  [{ text: "🎉 Libur", data: "cmd:libur" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+const MENU_4_BUTTONS = [
+  [{ text: "💬 Quote", data: "cmd:quote" }, { text: "😂 Joke", data: "cmd:joke" }],
+  [{ text: "💡 Fakta", data: "cmd:fakta" }, { text: "🎭 Pantun", data: "cmd:pantun" }],
+  [{ text: "🎲 Dadu", data: "cmd:dadu" }, { text: "🪙 Koin", data: "cmd:koin" }],
+  [{ text: "✊ Suit", data: "cmd:suit" }, { text: "🔮 Ramal", data: "cmd:ramal" }],
+  [{ text: "❓ Tebak", data: "cmd:tebak" }, { text: "✅ Jawab", data: "cmd:jawab" }],
+  [{ text: "📛 Nama", data: "cmd:nama" }, { text: "🎌 Anime", data: "cmd:anime" }],
+  [{ text: "🖼️ Wallpaper", data: "cmd:wallpaper" }, { text: "😝 Smeme", data: "cmd:smeme" }],
+  [{ text: "🎞️ Sgif", data: "cmd:svgif" }, { text: "✨ Stiker", data: "cmd:stiker" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+const MENU_5_BUTTONS = [
+  [{ text: "⏰ Buat Pengingat", data: "cmd:ingatkan" }, { text: "📋 Daftar Pengingat", data: "cmd:ingatlist" }],
+  [{ text: "🗑️ Hapus Pengingat", data: "cmd:ingathapus" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+const MENU_7_BUTTONS = [
+  [{ text: "🏓 Ping", data: "cmd:ping" }, { text: "🆔 ID Saya", data: "cmd:id" }],
+  [{ text: "📚 Panduan", data: "cmd:panduan" }, { text: "👑 Owner", data: "cmd:owner" }],
+  [{ text: "⚙️ Setup AI", data: "cmd:aisetup" }, { text: "📊 Owner Stats", data: "cmd:ownerstats" }],
+  [{ text: "💻 Shell", data: "cmd:sh" }, { text: "📢 Broadcast", data: "cmd:broadcast" }],
+  [{ text: "💬 Chat Terdaftar", data: "cmd:chats" }, { text: "📈 Statistik Bot", data: "cmd:stats" }],
+  [{ text: "💾 Backup DB", data: "cmd:backup" }, { text: "🖥️ Info VPS", data: "cmd:sysinfo" }],
+  [{ text: "⚡ Top Proses", data: "cmd:systop" }, { text: "📜 Log Bot", data: "cmd:syslog" }],
+  [{ text: "💽 Disk", data: "cmd:sysdisk" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+];
+const MENU_MAIN_TEXT = `👋 *Halo, selamat datang di Elaina Bot!*
+━━━━━━━━━━━━━━━
+🤖 Asisten AI + downloader + tools serba bisa.
+
+👇 Pilih kategori di bawah ini, atau ketik perintah langsung.
+Contoh: /ai setup, /dl link, /anime 5, /cuaca Jakarta`;
+
 const HELP = "```" + `MENU ELAINA BOT
 ==============================
 
@@ -411,13 +501,13 @@ const HELP = "```" + `MENU ELAINA BOT
 Owner: /owner` + "```";
 
 async function main() {
+  setInterval(() => { try { store.sweepExpired(); } catch {} }, 60 * 1000);
   const { startTG } = require("./core/tg");
   const tgBot = await startTG(onMessage, onFile);
   const { startWA } = require("./core/wa");
   const ownerChat = (OWNERS.find((o) => o.startsWith("tg:")) || "").slice(3);
   await startWA(onMessage, onFile, { tgBot, ownerChatId: ownerChat });
   require("./core/scheduler").start();
-  setInterval(() => { try { store.sweepExpired(); } catch {} }, 60 * 1000);
   console.log("Bot jalan (Telegram). Prefix: " + PREFIX);
 }
 

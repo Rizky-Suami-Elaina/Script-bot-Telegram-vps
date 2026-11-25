@@ -17,15 +17,18 @@ function setupIntro() {
     buttons: [
       [{ text: "1️⃣ TipRouter", data: "setup:1" }, { text: "2️⃣ OpenRouter", data: "setup:2" }],
       [{ text: "3️⃣ OpenAI", data: "setup:3" }, { text: "4️⃣ Custom URL", data: "setup:4" }],
+      [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
     ],
   };
 }
 
 function fmtModels(models) {
   const shown = models.slice(0, MAX_MODELS_SHOWN);
+  const rows = shown.slice(0, 20).map((m, i) => [{ text: `${i + 1}. ${String(m).slice(0, 32)}`, data: "model:" + (i + 1) }]);
+  rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]);
   return {
     text: "🤖 PILIH MODEL\n━━━━━━━━━━━━━━━\nLangkah 3 dari 3 — Tap model favoritmu:\n" + shown.map((m, i) => `${i + 1}. ${m}`).join("\n"),
-    buttons: shown.slice(0, 20).map((m, i) => [{ text: `${i + 1}. ${String(m).slice(0, 32)}`, data: "model:" + (i + 1) }]),
+    buttons: rows,
   };
 }
 
@@ -48,23 +51,23 @@ async function handle(ctx) {
       const n = parts[2] || "";
       store.setUser(userId, { setup_step: "provider", setup_tmp: "{}" });
       const done = await handleSetupFlow({ ...ctx, text: n === "4" ? "4" : n });
-      if (done) return;
+      if (done) return true;
       return reply(setupIntro());
     }
     if (sub === "status") {
       if (!isOwner) return reply("Khusus owner.");
-      if (!user.api_key) return reply("📭 Belum ada AI terhubung.\n\nKetik /ai setup untuk mulai — cuma 3 langkah cepat.");
-      return reply(`✅ AI AKTIF\n━━━━━━━━━━━━━━━\n🌐 Provider: ${user.base_url}\n🤖 Model: ${user.model}\n\n🔄 /ai ganti — ganti model\n🗑️ /ai reset — hapus semua`);
+      if (!user.api_key) return reply({ text: "📭 Belum ada AI terhubung.\n\nKetik /ai setup untuk mulai — cuma 3 langkah cepat.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+      return reply({ text: `✅ AI AKTIF\n━━━━━━━━━━━━━━━\n🌐 Provider: ${user.base_url}\n🤖 Model: ${user.model}\n\n🔄 /ai ganti — ganti model\n🗑️ /ai reset — hapus semua`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
     }
     if (sub === "ganti") {
       if (!isOwner) return reply("Khusus owner.");
-      if (!user.api_key) return reply("Kamu belum setup AI. Ketik /ai setup dulu.");
+      if (!user.api_key) return reply({ text: "Kamu belum setup AI. Ketik /ai setup dulu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
       const tmp = store.tmpGet(userId);
       tmp.url = user.base_url;
       tmp.key = user.api_key;
       store.tmpSet(userId, tmp);
       store.setUser(userId, { setup_step: "rekey" });
-      return reply("Kirim API key-mu lagi untuk ambil daftar model (ketik 'sama' untuk pakai key yang tersimpan).");
+      return reply({ text: "Kirim API key-mu lagi untuk ambil daftar model (ketik 'sama' untuk pakai key yang tersimpan).", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
     }
     if (sub === "reset") {
       if (!isOwner) return reply("Khusus owner.");
@@ -148,7 +151,7 @@ async function handle(ctx) {
     }
     store.pushHistory(userId, "assistant", out);
     store.bumpStat("ai_reply");
-    return reply(out.slice(0, 4000));
+    return reply({ text: out.slice(0, 4000), noBack: true });
   }
 
   return null; 
@@ -159,6 +162,7 @@ async function handleSetupFlow(ctx) {
   const user = store.getUser(userId, ctx.platform);
   const step = user.setup_step || "idle";
   const t = text.trim();
+  if (t.startsWith("/")) return null;
 
   if (step === "provider") {
     let url = null;
@@ -206,11 +210,11 @@ async function handleSetupFlow(ctx) {
     try {
       models = await fetchModels(tmp.url, key);
     } catch (e) {
-      return true && reply("Gagal hubungi URL itu: " + e.message + "\nKirim ulang API key yang benar.") && true;
+      return true && reply({ text: "Gagal hubungi URL itu: " + e.message + "\nKirim ulang API key yang benar.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
     }
     if (!models.length) {
       store.setUser(userId, { setup_step: "idle" });
-      return true && reply("❌ Tidak ada model terdeteksi di URL itu. Cek URL lalu /ai setup lagi.") && true;
+      return true && reply({ text: "❌ Tidak ada model terdeteksi di URL itu. Cek URL lalu /ai setup lagi.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
     }
     const shown = models.slice(0, MAX_MODELS_SHOWN);
     tmp.key = key;
@@ -224,17 +228,17 @@ async function handleSetupFlow(ctx) {
     const tmp = store.tmpGet(userId);
     const models = tmp.models || [];
     const n = parseInt(t, 10);
-    if (!n || n < 1 || n > models.length) return true && reply(`Balas angka 1-${models.length}.`) && true;
+    if (!n || n < 1 || n > models.length) return true && reply({ text: `Balas angka 1-${models.length}.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
     const model = models[n - 1];
     await reply("⏳ Mengetes koneksi ke model...");
     try {
       await testConnection(tmp.url, tmp.key, model);
     } catch (e) {
-      return true && reply("❌ Koneksi gagal: " + e.message + "\nKirim ulang API key-mu.") && true;
+      return true && reply({ text: "❌ Koneksi gagal: " + e.message + "\nKirim ulang API key-mu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
     }
     store.setUser(userId, { base_url: tmp.url, model, api_key: tmp.key, setup_step: "idle", setup_tmp: "{}" });
     store.bumpStat("ai_setup");
-    return true && reply(`🎉 SETUP BERHASIL!\n━━━━━━━━━━━━━━━\n🌐 ${tmp.url}\n🤖 ${model}\n\nLangsung chat saja — aku jawab pakai AI. Ketik /help untuk semua fitur.`) && true;
+    return true && reply({ text: `🎉 SETUP BERHASIL!\n━━━━━━━━━━━━━━━\n🌐 ${tmp.url}\n🤖 ${model}\n\nLangsung chat saja — aku jawab pakai AI. Ketik /help untuk semua fitur.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
   }
 
   return false;
@@ -246,7 +250,7 @@ async function pickModels(ctx, url) {
   tmp.url = url;
   store.tmpSet(userId, tmp);
   store.setUser(userId, { setup_step: "api_key" });
-  return true && reply("🔑 LANGKAH 2 DARI 3 — API Key\\n━━━━━━━━━━━━━━━\\nProvider: " + url + "\\n\\nSekarang kirim API key-mu. Hanya kamu & bot yang tahu, bisa dihapus via /ai reset.") && true;
+  return true && reply({ text: "🔑 LANGKAH 2 DARI 3 — API Key\n━━━━━━━━━━━━━━━\nProvider: " + url + "\n\nSekarang kirim API key-mu. Hanya kamu & bot yang tahu, bisa dihapus via /ai reset.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
 }
 
 async function chatReply(ctx, userText) {
@@ -263,7 +267,7 @@ async function chatReply(ctx, userText) {
     [{ role: "system", content: "Kamu asisten berbahasa Indonesia. ATURAN WAJIB: seluruh jawaban HANYA Bahasa Indonesia, dilarang ada kalimat Inggris walau satu kata (dilarang membuka dengan 'I'll', 'Let me', 'I will', dsb). Jangan menulis proses berpikir — langsung berikan hasil akhirnya saja. FORMAT: teks chat biasa tanpa markdown — dilarang memakai **tebal**, # judul, ```blok kode```, atau backtick; tulis perintah sebagai teks baris biasa." }, ...hist.slice(-10)]);
   store.pushHistory(userId, "assistant", out);
   store.bumpStat("ai_reply");
-  await reply(out);
+  await reply({ text: out, noBack: true });
 }
 
 module.exports = { handle, handleSetupFlow, chatReply, setupIntro };

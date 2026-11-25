@@ -34,28 +34,28 @@ function run(cmd, args, timeoutMs = 300000) {
 }
 
 async function tiktokFallback(url) {
+  // Pakai global fetch (ikut proxy cloud ini); https.get langsung tidak lewat proxy dan gagal.
+  // tikwm lambat dari sini, beri waktu 45 detik.
   const api = "https://www.tikwm.com/api/?url=" + encodeURIComponent(url);
-  const json = await new Promise((resolve, reject) => {
-    const h = url.startsWith("https") ? require("https") : require("http");
-    h.get(api, { headers: { "User-Agent": "Mozilla/5.0" } }, (res) => {
-      let d = "";
-      res.on("data", (c) => (d += c));
-      res.on("end", () => resolve(d));
-    }).on("error", reject).setTimeout(30000, function () { this.destroy(new Error("tikwm timeout")); });
-  });
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 45000);
   let j;
-  try { j = JSON.parse(json); } catch { throw new Error("tikwm respon rusak"); }
+  try {
+    const r = await fetch(api, { headers: { "User-Agent": "Mozilla/5.0" }, signal: ctl.signal });
+    j = await r.json();
+  } catch (e) { throw new Error("tikwm timeout/gagal: " + (e.message || e).slice(0, 80)); }
+  finally { clearTimeout(t); }
   const play = j?.data?.play || j?.data?.wmplay;
-  if (!play) throw new Error("tikwm: video tidak ketemu");
+  if (!play) throw new Error("tikwm: video tidak ketemu (" + (j?.msg || "tanpa pesan") + ")");
   const dest = path.join(TMP, "tiktok-" + Date.now() + ".mp4");
-  await new Promise((resolve, reject) => {
-    const h = play.startsWith("https") ? require("https") : require("http");
-    h.get(play, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.tikwm.com/" } }, (res) => {
-      if (res.statusCode !== 200) return reject(new Error("tikwm unduh gagal (" + res.statusCode + ")"));
-      const ws = fs.createWriteStream(dest);
-      res.pipe(ws).on("finish", resolve).on("error", reject);
-    }).on("error", reject).setTimeout(240000, function () { this.destroy(new Error("unduh timeout")); });
-  });
+  fs.mkdirSync(TMP, { recursive: true });
+  const ctl2 = new AbortController();
+  const t2 = setTimeout(() => ctl2.abort(), 240000);
+  try {
+    const r = await fetch(play, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.tikwm.com/" }, signal: ctl2.signal });
+    if (!r.ok) throw new Error("tikwm unduh gagal (" + r.status + ")");
+    fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+  } finally { clearTimeout(t2); }
   if (fs.statSync(dest).size > MAX_BYTES) {
     safeUnlink(dest);
     throw new Error("hasil 150 MB ke atas, dikirim sebagai link saja");
@@ -66,11 +66,17 @@ async function tiktokFallback(url) {
 async function download(url, asMp3) {
   fs.mkdirSync(TMP, { recursive: true });
   const tpl = path.join(TMP, "%(id)s.%(ext)s");
+  // Penting di cloud ini:
+  // - --impersonate chrome MEMATIKAN yt-dlp lewat proxy (curl_cffi + proxy tidak cocok,
+  //   YouTube langsung "Remote end closed"). Tanpa impersonate, YouTube jalan.
+  // - --js-runtimes deno: deno tidak terpasang; pakai node yang sudah ada.
+  // - --proxy: yt-dlp tidak selalu membaca env proxy; paksa dari env.
+  const proxy = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   const base = [
     "--no-playlist",
     "--retries", "3",
-    "--impersonate", "chrome",
-    "--js-runtimes", "deno",
+    ...(proxy ? ["--proxy", proxy] : []),
+    "--js-runtimes", "node",
     "--user-agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
     "--extractor-args", "youtube:player_client=android,web",
     "--max-filesize", "150m",

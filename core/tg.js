@@ -14,7 +14,24 @@ async function startTG(onMessage, onFile) {
     return null;
   }
   const { Bot } = require("grammy");
-  const bot = new Bot(token);
+  // Di cloud ini, akses internet lewat proxy. node-fetch bawaan grammY
+  // tidak memakai proxy dan gagal TLS, jadi pakai global fetch (undici)
+  // yang menghormati proxy, dengan hanya meneruskan method/headers/body.
+  // PENTING: upload file (sendPhoto/sendVideo/sendAudio/dokumen) memakai
+  // body stream/FormData — undici WAJIB diberi duplex: "half", kalau tidak
+  // semua kirim file gagal dengan "Network request for 'sendPhoto' failed!"
+  // (teks biasa tetap jalan karena bodinya string, bukan stream).
+  const proxyFetch = (url, init = {}) => {
+    const { method, headers, body } = init;
+    const opts = { method, headers, body };
+    if (body) {
+      const isStream = typeof body.pipe === "function";
+      const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+      if (isStream || isForm) opts.duplex = "half";
+    }
+    return globalThis.fetch(url, opts);
+  };
+  const bot = new Bot(token, { client: { fetch: proxyFetch } });
 
   const { InlineKeyboard } = require("grammy");
   function tgFmt(s) {
@@ -44,7 +61,13 @@ async function startTG(onMessage, onFile) {
         }
         return toReply(tgFmt(t.text), { reply_markup: kb });
       }
-      return toReply(tgFmt(t), {});
+      if (t && typeof t === "object" && t.noBack) {
+        return toReply(tgFmt(t.text), {});
+      }
+      const kb = new InlineKeyboard();
+      kb.text("⬅️ Kembali ke Menu", "menu:main");
+      const text = t && typeof t === "object" ? t.text : t;
+      return toReply(tgFmt(text), { reply_markup: kb });
     };
   }
 
@@ -56,14 +79,71 @@ async function startTG(onMessage, onFile) {
       const senderUser = (ctx.from.username || "").toLowerCase();
       await ctx.answerCallbackQuery();
       let text = null;
-      if (/^setup:[1234]$/.test(data)) text = "/ai setup_pilih " + data.slice(6);
+      let isMenu = false;
+      let isCmd = false;
+      if (/^menu:main$/.test(data)) { text = "/menu"; isMenu = true; }
+      else if (/^menu:[1-7]$/.test(data)) { text = "/panduan " + data.slice(5); isMenu = true; }
+      else if (/^menu:ai$/.test(data)) { text = "/ai setup"; isMenu = true; }
+      else if (/^cmd:[a-z]+$/.test(data)) {
+        const CMD_MAP = { aisetup: "/ai setup", aistatus: "/ai status", aiganti: "/ai ganti", ownerstats: "/owner stats", ingatlist: "/ingat list", ingathapus: "/ingat hapus" };
+        const k = data.slice(4);
+        text = CMD_MAP[k] || ("/" + k); isCmd = true;
+      }
+      else if (/^dl:[a-z]+$/.test(data)) { text = "/dlhelp " + data.slice(3); isCmd = true; }
+      else if (/^neko:[a-z0-9]+:\d+$/.test(data)) {
+        const [, id, idx] = data.split(":");
+        text = "/nekodl " + id + " " + idx; isCmd = true;
+      }
+      else if (data === "nekogenres" || /^nekogenres:\d+$/.test(data)) {
+        text = "/nekogenres " + (data.includes(":") ? data.split(":")[1] : "0"); isMenu = true;
+      }
+      else if (/^nekog:[a-z0-9-]+$/.test(data)) {
+        text = "/nekogenre " + data.slice(6); isCmd = true;
+      }
+      else if (/^nekognav:[a-z0-9]+:\d+$/.test(data)) {
+        const parts = data.split(":");
+        text = "/nekogenrepage " + parts[1] + " " + parts[2]; isCmd = true;
+      }
+      else if (/^setup:[1234]$/.test(data)) text = "/ai setup_pilih " + data.slice(6);
       else if (/^model:\d+$/.test(data)) text = data.slice(6);
       if (!text) return;
-      try { await ctx.editMessageReplyMarkup({ reply_markup: undefined }); } catch {}
+      // Menu tombol: edit pesan yang sama, jangan kirim pesan baru.
+      // Tombol lain (setup/model): kirim pesan baru seperti sebelumnya.
+      const editReply = rich(async (m, extra) => {
+        try {
+          return await ctx.editMessageText(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) });
+        } catch (e) {
+          if (/message is not modified/i.test(e.message || "")) return true;
+          return await ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) });
+        }
+      });
+      const normalReply = rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }));
+      // Menu kategori dan sub-tombol Lainnya: biarkan tombolnya tetap bisa diklik.
+      // Hanya setup/model yang menghapus keyboard pesan asalnya.
+      if (!isMenu && !isCmd) {
+        try { await ctx.editMessageReplyMarkup({ reply_markup: undefined }); } catch {}
+      }
+      // Tombol unduh (mis. episode Nekopoi) harus bisa mengirim file, jadi
+      // replyFile di sini nyata — bukan stub. Dulu stub, sehingga perintah
+      // dari tombol tidak pernah bisa mengirim foto/video.
+      const cbMsgId = ctx.callbackQuery.message ? ctx.callbackQuery.message.message_id : undefined;
+      const cbReplyFile = async (fp, cap) => {
+        if (fs.statSync(fp).size > 150 * 1024 * 1024) {
+          await ctx.reply("File di atas 150 MB, tidak bisa dikirim.", { reply_parameters: { message_id: cbMsgId } });
+          return;
+        }
+        const rp = cbMsgId ? { reply_parameters: { message_id: cbMsgId } } : {};
+        if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "", ...rp });
+        else if (/\.(jpg|jpeg|png|webp)$/i.test(fp)) {
+          if (/^https?:\/\//i.test(fp)) await ctx.replyWithPhoto(fp, { caption: (cap || "").slice(0, 1000), ...rp });
+          else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...rp });
+        }
+        else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...rp });
+      };
       await onMessage({
         userId, platform: "tg", text, isGroup: false, senderName, senderUser,
-        reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })),
-        replyFile: async () => {},
+        reply: isMenu ? editReply : normalReply,
+        replyFile: cbReplyFile,
         viaButton: true,
       });
     } catch (e) { log.error("callback TG: " + e.message); }
@@ -190,6 +270,9 @@ async function startTG(onMessage, onFile) {
             await ctx.replyWithMediaGroup(batch, { reply_parameters: { message_id: ctx.message.message_id } });
           }
         },
+        confirmUpdate: async () => {
+          try { await ctx.api.getUpdates({ offset: ctx.update.update_id + 1, limit: 1, timeout: 0 }); } catch {}
+        },
       });
     } catch (e) { log.error("handler TG: " + e.message); }
   });
@@ -215,7 +298,7 @@ async function startTG(onMessage, onFile) {
           await require("../commands/stiker").handle({
             userId, platform: "tg", text: caption.trim(), isGroup: false, senderName, senderUser,
             filePath: tmp, fileName: "foto.jpg",
-            reply: (t) => ctx.reply(String(t).slice(0, 4000)),
+            reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })),
             replyFile: async () => {}, sendSticker: sendStickerTg,
           });
         } catch (e) { log.error("stiker TG: " + e.message); }
@@ -226,16 +309,16 @@ async function startTG(onMessage, onFile) {
         if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "" });
         else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000) });
       };
-      await onFile({ userId, platform: "tg", filePath: tmp, name: "foto.jpg", senderName, reply: (t) => ctx.reply(t.slice(0, 4000)), replyFile: sendFile });
+      await onFile({ userId, platform: "tg", filePath: tmp, name: "foto.jpg", senderName, reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })), replyFile: sendFile });
       if (caption.trim()) {
         await onMessage({
           userId, platform: "tg", text: "/tanya " + caption.trim(), isGroup: false, senderName, senderUser,
-          reply: (t) => ctx.reply(t.slice(0, 4000)),
+          reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })),
           replyFile: async () => {},
         });
       }
       try { fs.unlinkSync(tmp); } catch {}
-    } catch (e) { await ctx.reply("Gagal proses foto: " + e.message); }
+    } catch (e) { await rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }))("Gagal proses foto: " + e.message); }
   });
 
   bot.on(["message:video", "message:video_note", "message:animation"], async (ctx) => {
@@ -245,7 +328,7 @@ async function startTG(onMessage, onFile) {
     try {
       const v = ctx.message.video || ctx.message.video_note || ctx.message.animation;
       if ((v.file_size || 0) > 20 * 1024 * 1024) {
-        await ctx.reply("Video kebesaran — Telegram Bot API cuma bisa unduh file max 20 MB. Kirim video di bawah 20 MB ya.");
+        await rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }))("Video kebesaran — Telegram Bot API cuma bisa unduh file max 20 MB. Kirim video di bawah 20 MB ya.");
         return;
       }
       const file = await ctx.getFile();
@@ -257,11 +340,11 @@ async function startTG(onMessage, onFile) {
         if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "" });
         else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000) });
       };
-      await onFile({ userId, platform: "tg", filePath: tmp, name: fn, senderName, reply: (t) => ctx.reply(t.slice(0, 4000)), replyFile: sendFile });
+      await onFile({ userId, platform: "tg", filePath: tmp, name: fn, senderName, reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })), replyFile: sendFile });
       try { fs.unlinkSync(tmp); } catch {}
     } catch (e) {
       const m = /file is too big/i.test(e.message || "") ? "Video kebesaran — Telegram Bot API cuma bisa unduh file max 20 MB. Kirim video di bawah 20 MB ya." : "Gagal proses video: " + e.message;
-      await ctx.reply(m);
+      await rich((x, extra) => ctx.reply(String(x).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }))(m);
     }
   });
 
@@ -272,7 +355,7 @@ async function startTG(onMessage, onFile) {
     const senderUser = (ctx.from.username || "").toLowerCase();
     const doc = ctx.message.document;
     if ((doc.file_size || 0) > 20 * 1024 * 1024) {
-      await ctx.reply("File kebesaran (max 20 MB di Telegram).");
+      await rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }))("File kebesaran (max 20 MB di Telegram).");
       return;
     }
     try {
@@ -280,12 +363,12 @@ async function startTG(onMessage, onFile) {
       const tmp = path.join(os.tmpdir(), "wa-tg-" + Date.now() + "-" + (doc.file_name || "file"));
       const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
       fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-      await onFile({ userId, platform: "tg", filePath: tmp, name: doc.file_name || "file", senderName, reply: (t) => ctx.reply(t.slice(0, 4000)), replyFile: async (fp, cap) => {
+      await onFile({ userId, platform: "tg", filePath: tmp, name: doc.file_name || "file", senderName, reply: rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) })), replyFile: async (fp, cap) => {
         if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "" });
         else await ctx.replyWithDocument(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000) });
       } });
       try { fs.unlinkSync(tmp); } catch {}
-    } catch (e) { await ctx.reply("Gagal unduh file: " + e.message); }
+    } catch (e) { await rich((m, extra) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...(extra || {}) }))("Gagal unduh file: " + e.message); }
   });
 
   bot.catch((e) => log.error("TG error: " + (e.message || e)));

@@ -84,7 +84,8 @@ async function handle(ctx) {
 
   if (cmd === "/restart") {
     await reply("🔄 Restart bot... (kembali online dalam beberapa detik)");
-    setTimeout(() => process.exit(0), 1000);
+    try { if (typeof ctx.confirmUpdate === "function") await ctx.confirmUpdate(); } catch {}
+    setTimeout(() => process.exit(0), 5000);
     return "sent";
   }
 
