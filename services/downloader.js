@@ -108,14 +108,18 @@ async function tiktokFallback(url, onProgress) {
   return dest;
 }
 
+const COOKIES_FILE = path.join(__dirname, "..", "cookies.txt");
+
 async function download(url, asMp3, onProgress) {
   fs.mkdirSync(TMP, { recursive: true });
   const tpl = path.join(TMP, "%(id)s.%(ext)s");
   const proxy = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
+  const hasCookies = (() => { try { return fs.existsSync(COOKIES_FILE) && fs.statSync(COOKIES_FILE).size > 0; } catch { return false; } })();
   const base = [
     "--no-playlist",
     "--newline",
     "--retries", "3",
+    ...(hasCookies ? ["--cookies", COOKIES_FILE] : []),
     ...(proxy ? ["--proxy", proxy] : []),
     "--js-runtimes", "node",
     "--user-agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",

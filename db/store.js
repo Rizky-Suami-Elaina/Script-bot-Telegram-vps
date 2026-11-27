@@ -103,6 +103,20 @@ function tmpSet(id, obj) {
   setUser(id, { setup_tmp: JSON.stringify(obj) });
 }
 
+function ensureComicSiteCol() {
+  try { open().exec("ALTER TABLE users ADD COLUMN comic_site TEXT"); } catch {}
+}
+function getComicSite(id) {
+  ensureComicSiteCol();
+  const u = open().prepare("SELECT comic_site FROM users WHERE id = ?").get(id);
+  return (u && u.comic_site) || "komiku";
+}
+function setComicSite(id, site) {
+  ensureComicSiteCol();
+  const platform = String(id).split(":")[0] || "tg";
+  open().prepare("INSERT INTO users (id, platform, comic_site) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET comic_site = excluded.comic_site, updated_at = datetime('now')").run(id, platform, site);
+}
+
 const MAX_HISTORY = parseInt(process.env.MAX_HISTORY || "20", 10);
 
 function pushHistory(userId, role, content, sender) {
@@ -374,4 +388,4 @@ function getOwnerCreds(ownerIds) {
   
   return d.prepare("SELECT * FROM users WHERE api_key IS NOT NULL LIMIT 1").get() || null;
 }
-module.exports = { getUser, setUser, tmpGet, tmpSet, pushHistory, getHistory, clearHistory, setPending, getPending, clearPending, clearPendingExcept, sweepExpired, bumpStat, getStats, addSchedule, listSchedules, deleteSchedule, clearSchedules, dueSchedules, bumpSchedule, getOwnerCreds, getAuto, setAuto, listAuto, getMod, setMod, addModWord, delModWord, listModWords, clearModWords, bumpWarn, resetWarn, getWarn, addReminder, listReminders, dueReminders, bumpReminderAttempt, deleteReminder, deleteReminderAny, clearReminders, touchChat, listChats, countChats, statsDetail };
+module.exports = { getUser, setUser, tmpGet, tmpSet, getComicSite, setComicSite, pushHistory, getHistory, clearHistory, setPending, getPending, clearPending, clearPendingExcept, sweepExpired, bumpStat, getStats, addSchedule, listSchedules, deleteSchedule, clearSchedules, dueSchedules, bumpSchedule, getOwnerCreds, getAuto, setAuto, listAuto, getMod, setMod, addModWord, delModWord, listModWords, clearModWords, bumpWarn, resetWarn, getWarn, addReminder, listReminders, dueReminders, bumpReminderAttempt, deleteReminder, deleteReminderAny, clearReminders, touchChat, listChats, countChats, statsDetail };

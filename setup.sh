@@ -15,11 +15,13 @@ cek_node() {
 }
 
 status_tools() {
-  for b in node npm yt-dlp ffmpeg ffprobe pdftotext python3; do
+  for b in node npm yt-dlp ffmpeg ffprobe pdftotext python3 soffice; do
     if command -v "$b" >/dev/null 2>&1; then ok "$b : $(command -v "$b")";
     else hilang "$b : belum terpasang"; fi
   done
   python3 -c "import curl_cffi" 2>/dev/null && ok "curl_cffi : terpasang" || hilang "curl_cffi : belum terpasang"
+  python3 -c "import pdf2docx" 2>/dev/null && ok "pdf2docx : terpasang" || hilang "pdf2docx : belum terpasang"
+  python3 -c "import PIL" 2>/dev/null && ok "Pillow : terpasang" || hilang "Pillow : belum terpasang"
   echo ""
   if [ -f .env ]; then
     grep -q "^BOT_TOKEN=.\+" .env 2>/dev/null && ok "BOT_TOKEN terisi" || hilang "BOT_TOKEN kosong"
@@ -39,10 +41,12 @@ pasang_semua() {
   fi
   command -v node >/dev/null 2>&1 || export PATH="$HOME/.hermes/tools/node-26.7.0-linux-x64/bin:$PATH"
   npm install || { echo "npm install gagal."; return 1; }
-  sudo apt install -y ffmpeg poppler-utils curl python3 python3-pip
+  sudo apt install -y ffmpeg poppler-utils curl python3 python3-pip libreoffice-writer
   sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
   sudo chmod +x /usr/local/bin/yt-dlp
   sudo pip3 install --break-system-packages curl_cffi || echo "Pasang curl_cffi gagal."
+  sudo pip3 install --break-system-packages --ignore-installed pdf2docx || echo "Pasang pdf2docx gagal."
+  sudo pip3 install --break-system-packages pillow || echo "Pasang pillow gagal."
   echo ""
   status_tools
   echo "Setup awal selesai."
@@ -91,8 +95,6 @@ WorkingDirectory=$(pwd)
 ExecStart=$(command -v node) $(pwd)/index.js
 Restart=always
 RestartSec=5
-MemoryHigh=300M
-MemoryMax=450M
 
 [Install]
 WantedBy=multi-user.target

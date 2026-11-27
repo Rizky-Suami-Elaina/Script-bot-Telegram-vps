@@ -3,6 +3,7 @@
 require("dotenv").config?.() || (() => { try { require("fs").readFileSync(".env", "utf8").split("\n").forEach((l) => { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }); } catch {} })();
 
 const store = require("./db/store");
+const path = require("path");
 const ai = require("./commands/ai");
 const dlCmd = require("./commands/dl");
 const toolsCmd = require("./commands/tools");
@@ -19,7 +20,7 @@ const OWNER = process.env.OWNER_ID || "";
 const OWNERS = (process.env.OWNER_IDS || OWNER).split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
 function isOwner(ctx) {
   if (ctx.senderUser && OWNERS.some((o) => o.replace(/^@/,"").toLowerCase() === ctx.senderUser)) return true;
-  if (!OWNERS.length) return true; 
+  if (!OWNERS.length) return false;
   if (OWNERS.includes(ctx.userId)) return true;
   if (ctx.platform === "wa" && OWNERS.some((o) => o.startsWith("wa:") && ctx.userId.includes(o.slice(3)))) return true;
   return false;
@@ -60,7 +61,7 @@ async function onMessage(ctx) {
   }
 
   if (text.startsWith("/owner")) {
-    if (OWNERS.length && !isOwner(ctx)) return reply("Khusus owner.");
+    if (!isOwner(ctx)) return reply("Khusus owner.");
     const sub = text.split(/\s+/)[1] || "";
     if (sub === "stats") {
       const s = store.getStats();
@@ -95,15 +96,16 @@ async function onMessage(ctx) {
     if (/^\/ping(\s|$)/i.test(text)) return reply("Hidup! Bot WA+Telegram AI.");
     return reply("ID kamu: " + userId);
   }
-  if (/^\/(help|menu)(\s|$)/i.test(text)) return reply({ text: MENU_MAIN_TEXT, buttons: MENU_BUTTONS });
+  if (/^\/(help|menu)(\s|$)/i.test(text)) return reply({ photo: MENU_IMAGES.main, buttons: MENU_BUTTONS });
   if (/^\/panduan(\s|$)/i.test(text)) {
     const arg = text.split(/\s+/)[1] || "";
-    const key = (arg.match(/^(\d)$/) || [])[1];
+    const key = (arg.match(/^(\d|convert|comic)$/) || [])[1];
     const body = key && GUIDE[key] ? GUIDE[key] : GUIDE_ALL;
-    const buttons = key === "1" ? MENU_1_BUTTONS : key === "2" ? MENU_2_BUTTONS : key === "3" ? MENU_3_BUTTONS : key === "4" ? MENU_4_BUTTONS : key === "5" ? MENU_5_BUTTONS : key === "7" ? MENU_7_BUTTONS : MENU_BACK_BUTTON;
+    const buttons = key === "1" ? MENU_1_BUTTONS : key === "2" ? MENU_2_BUTTONS : key === "3" ? MENU_3_BUTTONS : key === "4" ? MENU_4_BUTTONS : key === "5" ? MENU_5_BUTTONS : key === "6" ? MENU_6_BUTTONS : key === "7" ? (isOwner(ctx) ? MENU_7_BUTTONS : MENU_7_BUTTONS_PUBLIC) : key === "convert" ? MENU_CONVERT_BUTTONS : key === "comic" ? MENU_COMIC_BUTTONS : MENU_BACK_BUTTON;
+    if (key && MENU_IMAGES[key]) return reply({ photo: MENU_IMAGES[key], buttons });
     return reply({ text: "```" + body + "```", buttons });
   }
-  if (/^\/start(\s|$)/i.test(text)) return reply({ text: MENU_MAIN_TEXT, buttons: MENU_BUTTONS });
+  if (/^\/start(\s|$)/i.test(text)) return reply({ photo: MENU_IMAGES.main, buttons: MENU_BUTTONS });
 
   const aiQ = text.replace(/^\/ai\s*/i, "");
   if (/^\/ai(\s|$)/i.test(text) && aiQ && !/^(setup_pilih|setup|status|ganti|reset)\b/i.test(aiQ)) {
@@ -121,6 +123,12 @@ async function onMessage(ctx) {
   r = await require("./commands/mod").handle({ ...ctx, text, isOwner: isOwner(ctx) });
   if (r !== null && r !== undefined) return;
   r = await require("./commands/admin").handle({ ...ctx, text, isOwner: isOwner(ctx) });
+  if (r !== null && r !== undefined) return;
+  r = await require("./commands/convert").handle({ ...ctx, text });
+  if (r !== null && r !== undefined) return;
+  r = await require("./commands/cookie").handle({ ...ctx, text, isOwner: isOwner(ctx) });
+  if (r !== null && r !== undefined) return;
+  r = await require("./commands/comic").handle({ ...ctx, text });
   if (r !== null && r !== undefined) return;
   r = await dlCmd.handle({ ...ctx, text });
   if (r !== null && r !== undefined) return;
@@ -350,9 +358,36 @@ Owner saja:
 /systop        top proses RAM
 /syslog        log bot 30 baris
 /sysdisk       folder terbesar`,
+  convert: `[Convert File]
+/topdf    ubah Word (.docx/.doc) jadi PDF
+/todocx   ubah PDF jadi Word (.docx)
+Cara pakai: kirim file dengan caption perintahnya.
+Contoh: kirim laporan.pdf dengan caption /todocx.
+Batas file 20 MB.`,
+  comic: `[Komik / Manga]
+/komikbaru   rilisan komik terbaru
+/komikgenre  pilih genre/tag komik
+/komikcari   cari judul komik
+/komiksitus  pilih situs target komik
+/komikpdf    unduh komik jadi PDF
+/komikimg    unduh komik jadi gambar
+Situs aktif: Komiku.org.`,
 };
 
 const GUIDE_ALL = Object.keys(GUIDE).sort().map((k) => GUIDE[k]).join("\n\n");
+
+const MENU_IMAGES = {
+  main: path.join(__dirname, "assets", "menu-main.jpg"),
+  1: path.join(__dirname, "assets", "menu-ai.jpg"),
+  2: path.join(__dirname, "assets", "menu-download.jpg"),
+  3: path.join(__dirname, "assets", "menu-tools.jpg"),
+  4: path.join(__dirname, "assets", "menu-fun.jpg"),
+  5: path.join(__dirname, "assets", "menu-reminder.jpg"),
+  6: path.join(__dirname, "assets", "menu-admin.jpg"),
+  7: path.join(__dirname, "assets", "menu-other.jpg"),
+  convert: path.join(__dirname, "assets", "menu-tools.jpg"),
+  comic: path.join(__dirname, "assets", "menu-fun.jpg"),
+};
 
 // Menu tombol Telegram — layout 2 kolom, 1 tombol per kategori.
 // Callback "menu:<n>" dibuka di core/tg.js dan mengedit pesan yang sama.
@@ -363,14 +398,14 @@ const MENU_BUTTONS = [
   [{ text: "✨ Lainnya", data: "menu:7" }],
   [{ text: "⚙️ Setup AI", data: "menu:ai" }],
 ];
-const MENU_BACK_BUTTON = [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]];
+const MENU_BACK_BUTTON = [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }]];
 // Sub-tombol di dalam kategori [2] Download — semua 28 downloader Elaina-MD2.
 // Callback "dl:<key>" dibuka di core/tg.js -> "/dlhelp <key>" (pesan baru, menu tetap bisa diklik).
 const MENU_1_BUTTONS = [
   [{ text: "⚙️ Setup AI", data: "cmd:aisetup" }, { text: "📊 Status AI", data: "cmd:aistatus" }],
   [{ text: "🔄 Ganti Model", data: "cmd:aiganti" }, { text: "❓ Tanya File", data: "cmd:tanya" }],
   [{ text: "🧹 Hapus Riwayat", data: "cmd:lupa" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
 const MENU_2_BUTTONS = [
   [{ text: "🎬 YouTube Video", data: "dl:ytv" }, { text: "🎵 YouTube MP3", data: "dl:yta" }],
@@ -386,7 +421,7 @@ const MENU_2_BUTTONS = [
   [{ text: "📌 Pinterest", data: "dl:pinterest" }, { text: "🎨 Pixiv", data: "dl:pixiv" }],
   [{ text: "📚 Wattpad", data: "dl:wattpad" }, { text: "🖼️ MoeWalls", data: "dl:moewalls" }],
   [{ text: "📖 Nekopoi", data: "dl:nekopoi" }, { text: "📥 Fetch Link", data: "dl:fetch" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
 // Sub-tombol di dalam kategori [7] Lainnya — 2 kolom, rapi.
 // Callback "cmd:<nama>" dibuka di core/tg.js dan dikirim sebagai pesan baru,
@@ -399,8 +434,12 @@ const MENU_3_BUTTONS = [
   [{ text: "🌋 Gempa", data: "cmd:gempa" }, { text: "💱 Kurs", data: "cmd:kurs" }],
   [{ text: "⚖️ BMI", data: "cmd:bmi" }, { text: "🎂 Umur", data: "cmd:umur" }],
   [{ text: "📿 Quran", data: "cmd:quran" }, { text: "🌍 IP", data: "cmd:ip" }],
-  [{ text: "🎉 Libur", data: "cmd:libur" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "🎉 Libur", data: "cmd:libur" }, { text: "🔄 Convert File", data: "menu:convert" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
+];
+const MENU_CONVERT_BUTTONS = [
+  [{ text: "📄 PDF → Word (.docx)", data: "cmd:todocx" }, { text: "📝 Word → PDF", data: "cmd:topdf" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:3" }],
 ];
 const MENU_4_BUTTONS = [
   [{ text: "💬 Quote", data: "cmd:quote" }, { text: "😂 Joke", data: "cmd:joke" }],
@@ -411,12 +450,28 @@ const MENU_4_BUTTONS = [
   [{ text: "📛 Nama", data: "cmd:nama" }, { text: "🎌 Anime", data: "cmd:anime" }],
   [{ text: "🖼️ Wallpaper", data: "cmd:wallpaper" }, { text: "😝 Smeme", data: "cmd:smeme" }],
   [{ text: "🎞️ Sgif", data: "cmd:svgif" }, { text: "✨ Stiker", data: "cmd:stiker" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "📚 Komik/Manga", data: "menu:comic" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
+];
+const MENU_COMIC_BUTTONS = [
+  [{ text: "🆕 Rilisan Baru", data: "cmd:komikbaru" }, { text: "🌐 Pilih Situs", data: "cmd:komiksitus" }],
+  [{ text: "🏷️ Pilih Genre", data: "cmd:komikgenre" }, { text: "🔍 Cari Judul", data: "cmd:komikcari" }],
+  [{ text: "📕 Download PDF", data: "cmd:komikpdf" }, { text: "🖼️ Download Gambar", data: "cmd:komikimg" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:4" }],
 ];
 const MENU_5_BUTTONS = [
   [{ text: "⏰ Buat Pengingat", data: "cmd:ingatkan" }, { text: "📋 Daftar Pengingat", data: "cmd:ingatlist" }],
   [{ text: "🗑️ Hapus Pengingat", data: "cmd:ingathapus" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
+];
+const MENU_6_BUTTONS = [
+  [{ text: "👢 Kick", data: "cmd:kick" }, { text: "⬆️ Promote", data: "cmd:promote" }],
+  [{ text: "⬇️ Demote", data: "cmd:demote" }, { text: "🔒 Tutup Grup", data: "cmd:tutup" }],
+  [{ text: "🔓 Buka Grup", data: "cmd:buka" }, { text: "📢 Tag All", data: "cmd:tagall" }],
+  [{ text: "👥 Admin", data: "cmd:admin" }, { text: "ℹ️ Info Grup", data: "cmd:info" }],
+  [{ text: "✏️ Set Nama", data: "cmd:setname" }, { text: "⚠️ Warn", data: "cmd:warn" }],
+  [{ text: "🛡️ Mod", data: "cmd:mod" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
 const MENU_7_BUTTONS = [
   [{ text: "🏓 Ping", data: "cmd:ping" }, { text: "🆔 ID Saya", data: "cmd:id" }],
@@ -426,16 +481,14 @@ const MENU_7_BUTTONS = [
   [{ text: "💬 Chat Terdaftar", data: "cmd:chats" }, { text: "📈 Statistik Bot", data: "cmd:stats" }],
   [{ text: "💾 Backup DB", data: "cmd:backup" }, { text: "🖥️ Info VPS", data: "cmd:sysinfo" }],
   [{ text: "⚡ Top Proses", data: "cmd:systop" }, { text: "📜 Log Bot", data: "cmd:syslog" }],
-  [{ text: "💽 Disk", data: "cmd:sysdisk" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+  [{ text: "💽 Disk", data: "cmd:sysdisk" }, { text: "🍪 Cookie YouTube", data: "cmd:cookie" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-const MENU_MAIN_TEXT = `👋 *Halo, selamat datang di Elaina Bot!*
-━━━━━━━━━━━━━━━
-🤖 Asisten AI + downloader + tools serba bisa.
-
-👇 Pilih kategori di bawah ini, atau ketik perintah langsung.
-Contoh: /ai setup, /dl link, /anime 5, /cuaca Jakarta`;
-
+const MENU_7_BUTTONS_PUBLIC = [
+  [{ text: "🏓 Ping", data: "cmd:ping" }, { text: "🆔 ID Saya", data: "cmd:id" }],
+  [{ text: "📚 Panduan", data: "cmd:panduan" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
+];
 const HELP = "```" + `MENU ELAINA BOT
 ==============================
 

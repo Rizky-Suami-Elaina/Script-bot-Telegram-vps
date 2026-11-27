@@ -17,7 +17,7 @@ function setupIntro() {
     buttons: [
       [{ text: "1️⃣ TipRouter", data: "setup:1" }, { text: "2️⃣ OpenRouter", data: "setup:2" }],
       [{ text: "3️⃣ OpenAI", data: "setup:3" }, { text: "4️⃣ Custom URL", data: "setup:4" }],
-      [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }],
+      [{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }],
     ],
   };
 }
@@ -25,7 +25,7 @@ function setupIntro() {
 function fmtModels(models) {
   const shown = models.slice(0, MAX_MODELS_SHOWN);
   const rows = shown.slice(0, 20).map((m, i) => [{ text: `${i + 1}. ${String(m).slice(0, 32)}`, data: "model:" + (i + 1) }]);
-  rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]);
+  rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]);
   return {
     text: "🤖 PILIH MODEL\n━━━━━━━━━━━━━━━\nLangkah 3 dari 3 — Tap model favoritmu:\n" + shown.map((m, i) => `${i + 1}. ${m}`).join("\n"),
     buttons: rows,
@@ -33,7 +33,7 @@ function fmtModels(models) {
 }
 
 async function handle(ctx) {
-  const { userId, platform, text, reply, isOwner = true } = ctx;
+  const { userId, platform, text, reply, isOwner = false } = ctx;
   const user = store.getUser(userId, platform);
   const parts = text.trim().split(/\s+/);
   const cmd = (parts[0] || "").toLowerCase();
@@ -56,18 +56,18 @@ async function handle(ctx) {
     }
     if (sub === "status") {
       if (!isOwner) return reply("Khusus owner.");
-      if (!user.api_key) return reply({ text: "📭 Belum ada AI terhubung.\n\nKetik /ai setup untuk mulai — cuma 3 langkah cepat.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
-      return reply({ text: `✅ AI AKTIF\n━━━━━━━━━━━━━━━\n🌐 Provider: ${user.base_url}\n🤖 Model: ${user.model}\n\n🔄 /ai ganti — ganti model\n🗑️ /ai reset — hapus semua`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+      if (!user.api_key) return reply({ text: "📭 Belum ada AI terhubung.\n\nKetik /ai setup untuk mulai — cuma 3 langkah cepat.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] });
+      return reply({ text: `✅ AI AKTIF\n━━━━━━━━━━━━━━━\n🌐 Provider: ${user.base_url}\n🤖 Model: ${user.model}\n\n🔄 /ai ganti — ganti model\n🗑️ /ai reset — hapus semua`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] });
     }
     if (sub === "ganti") {
       if (!isOwner) return reply("Khusus owner.");
-      if (!user.api_key) return reply({ text: "Kamu belum setup AI. Ketik /ai setup dulu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+      if (!user.api_key) return reply({ text: "Kamu belum setup AI. Ketik /ai setup dulu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] });
       const tmp = store.tmpGet(userId);
       tmp.url = user.base_url;
       tmp.key = user.api_key;
       store.tmpSet(userId, tmp);
       store.setUser(userId, { setup_step: "rekey" });
-      return reply({ text: "Kirim API key-mu lagi untuk ambil daftar model (ketik 'sama' untuk pakai key yang tersimpan).", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+      return reply({ text: "Kirim API key-mu lagi untuk ambil daftar model (ketik 'sama' untuk pakai key yang tersimpan).", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] });
     }
     if (sub === "reset") {
       if (!isOwner) return reply("Khusus owner.");
@@ -210,11 +210,11 @@ async function handleSetupFlow(ctx) {
     try {
       models = await fetchModels(tmp.url, key);
     } catch (e) {
-      return true && reply({ text: "Gagal hubungi URL itu: " + e.message + "\nKirim ulang API key yang benar.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+      return true && reply({ text: "Gagal hubungi URL itu: " + e.message + "\nKirim ulang API key yang benar.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
     }
     if (!models.length) {
       store.setUser(userId, { setup_step: "idle" });
-      return true && reply({ text: "❌ Tidak ada model terdeteksi di URL itu. Cek URL lalu /ai setup lagi.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+      return true && reply({ text: "❌ Tidak ada model terdeteksi di URL itu. Cek URL lalu /ai setup lagi.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
     }
     const shown = models.slice(0, MAX_MODELS_SHOWN);
     tmp.key = key;
@@ -228,17 +228,17 @@ async function handleSetupFlow(ctx) {
     const tmp = store.tmpGet(userId);
     const models = tmp.models || [];
     const n = parseInt(t, 10);
-    if (!n || n < 1 || n > models.length) return true && reply({ text: `Balas angka 1-${models.length}.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+    if (!n || n < 1 || n > models.length) return true && reply({ text: `Balas angka 1-${models.length}.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
     const model = models[n - 1];
     await reply("⏳ Mengetes koneksi ke model...");
     try {
       await testConnection(tmp.url, tmp.key, model);
     } catch (e) {
-      return true && reply({ text: "❌ Koneksi gagal: " + e.message + "\nKirim ulang API key-mu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+      return true && reply({ text: "❌ Koneksi gagal: " + e.message + "\nKirim ulang API key-mu.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
     }
     store.setUser(userId, { base_url: tmp.url, model, api_key: tmp.key, setup_step: "idle", setup_tmp: "{}" });
     store.bumpStat("ai_setup");
-    return true && reply({ text: `🎉 SETUP BERHASIL!\n━━━━━━━━━━━━━━━\n🌐 ${tmp.url}\n🤖 ${model}\n\nLangsung chat saja — aku jawab pakai AI. Ketik /help untuk semua fitur.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+    return true && reply({ text: `🎉 SETUP BERHASIL!\n━━━━━━━━━━━━━━━\n🌐 ${tmp.url}\n🤖 ${model}\n\nLangsung chat saja — aku jawab pakai AI. Ketik /help untuk semua fitur.`, buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
   }
 
   return false;
@@ -250,7 +250,7 @@ async function pickModels(ctx, url) {
   tmp.url = url;
   store.tmpSet(userId, tmp);
   store.setUser(userId, { setup_step: "api_key" });
-  return true && reply({ text: "🔑 LANGKAH 2 DARI 3 — API Key\n━━━━━━━━━━━━━━━\nProvider: " + url + "\n\nSekarang kirim API key-mu. Hanya kamu & bot yang tahu, bisa dihapus via /ai reset.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] }) && true;
+  return true && reply({ text: "🔑 LANGKAH 2 DARI 3 — API Key\n━━━━━━━━━━━━━━━\nProvider: " + url + "\n\nSekarang kirim API key-mu. Hanya kamu & bot yang tahu, bisa dihapus via /ai reset.", buttons: [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:1" }]] }) && true;
 }
 
 async function chatReply(ctx, userText) {

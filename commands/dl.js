@@ -293,7 +293,7 @@ async function nekoGenreListPage(ctx, page) {
   if (p > 0) nav.push({ text: "⬅️ Prev", data: "nekogenres:" + (p - 1) });
   if (p < totalPages - 1) nav.push({ text: "Next ➡️", data: "nekogenres:" + (p + 1) });
   if (nav.length) rows.push(nav);
-  rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]);
+  rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]);
   return reply({ text: "Daftar Genre Nekopoi (" + genres.length + " genre) — halaman " + (p + 1) + "/" + totalPages + ". Pilih satu genre:", buttons: rows });
 }
 async function nekoGenreOpen(ctx, slug) {
@@ -346,7 +346,7 @@ async function nekoGenreSendPage(ctx, storeId, botPage) {
   if (hasMore) row.push({ text: "Next ➡️", data: "nekognav:" + storeId + ":" + (botPage + 1) });
   const buttons = [];
   if (row.length) buttons.push(row);
-  buttons.push([{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]);
+  buttons.push([{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]);
   return reply({ text: "Genre " + st.name + " — halaman " + (botPage + 1) + ".", buttons });
 }
 // Unduh video dari link tonton lewat yt-dlp (impersonate chrome untuk Cloudflare).
@@ -457,10 +457,39 @@ async function resolveMp4Upload(url) {
   if (!direct) throw new Error("link langsung Mp4Upload tidak ketemu");
   return { fileUrl: direct, fileName: path.basename(direct.split("?")[0]) || "video.mp4" };
 }
+// Cek apakah file benar-benar video (bukan gambar/HTML yang keunduh sebagai .mp4).
+// ffprobe menganggap gambar (PNG) sebagai stream "video", jadi cek magic bytes
+// dulu, lalu pastikan durasi video terbaca (> 0).
+async function isVideoFile(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    const head = Buffer.alloc(16);
+    const n = fs.readSync(fd, head, 0, 16, 0);
+    fs.closeSync(fd);
+    const h = head.slice(0, n);
+    const txt = h.toString("latin1").toLowerCase();
+    const isPng = n >= 8 && h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47;
+    const isJpeg = n >= 3 && h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff;
+    const isGif = n >= 6 && (h.slice(0, 6).toString() === "GIF89a" || h.slice(0, 6).toString() === "GIF87a");
+    const isWebp = n >= 12 && h.slice(0, 4).toString() === "RIFF" && h.slice(8, 12).toString() === "WEBP";
+    const isBmp = n >= 2 && h[0] === 0x42 && h[1] === 0x4d;
+    const isHtml = txt.includes("<html") || txt.includes("<!doctype");
+    if (isPng || isJpeg || isGif || isWebp || isBmp || isHtml) return false;
+  } catch { return false; }
+  const dur = await new Promise((resolve) => {
+    const { execFile } = require("child_process");
+    execFile("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { timeout: 30000 }, (err, out) => {
+      if (err) return resolve(0);
+      resolve(parseFloat(String(out).trim()) || 0);
+    });
+  });
+  return dur > 0;
+}
 // Kirim video ke Telegram/WhatsApp; kalau di atas batas 50 MB bot Telegram,
 // potong jadi beberapa bagian ~45 MB dengan ffmpeg lalu kirim berurutan.
 async function sendVideoFile(ctx, file, caption) {
   const { reply, replyFile } = ctx;
+  if (!(await isVideoFile(file))) throw new Error("file yang diunduh bukan video");
   const size = fs.statSync(file).size;
   if (size <= TG_VIDEO_LIMIT) {
     await replyFile(file, caption);
@@ -495,7 +524,8 @@ async function sendVideoFile(ctx, file, caption) {
   return parts.length;
 }
 // Unduh satu episode Nekopoi lalu kirim videonya.
-// Urutan: link tonton (yt-dlp) -> link download 720p (Pixeldrain/GoFile/Mp4Upload).
+// Urutan: link tonton (yt-dlp) -> link download per resolusi dari 360p naik ke atas
+// (360p -> 480p -> 720p -> ...), semua link di tiap resolusi dicoba sampai ada yang berhasil.
 async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
   const safeTitle = String(epTitle || "episode").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "episode";
   const prog = await progressStart(ctx, "Mengunduh " + epTitle);
@@ -513,13 +543,21 @@ async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
         const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
         dl.safeUnlink(file); file = null;
         return "done (" + n + " bagian)";
-      } catch (e) { errs.push(s + ": " + String(e.message || e).slice(0, 100)); }
+      } catch (e) { if (file) { dl.safeUnlink(file); file = null; } errs.push(s + ": " + String(e.message || e).slice(0, 100)); }
     }
     const groups = nekoEpisodeDownloads(epHtml);
-    const ordered = groups.filter((g) => /360p/i.test(g.quality));
+    const resNum = (q) => {
+      const m = String(q || "").match(/(\d+)\s*p/i);
+      if (m) return Number(m[1]);
+      if (/4k/i.test(String(q || ""))) return 2160;
+      return 9999;
+    };
+    const ordered = [...groups].sort((a, b) => resNum(a.quality) - resNum(b.quality));
+    const tried = [];
     for (const g of ordered) {
+      tried.push(g.quality);
       const hosts = [...g.links].sort((a, b) => {
-        const rank = (n) => /pixeldrain/i.test(n) ? 0 : /gofile/i.test(n) ? 1 : /mp4upload/i.test(n) ? 2 : 3;
+        const rank = (n) => /pixeldrain|pixel/i.test(n) ? 0 : /gofile/i.test(n) ? 1 : /mp4upload/i.test(n) ? 2 : /kraken/i.test(n) ? 3 : 4;
         return rank(a.name) - rank(b.name);
       });
       for (const h of hosts) {
@@ -552,12 +590,21 @@ async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
             dl.safeUnlink(file); file = null;
             return "done (" + n + " bagian)";
           }
+          if (/krakenfiles\.com/i.test(target)) {
+            const r = await resolveKraken(target);
+            const dest = await downloadDirectFileRaw(r.fileUrl, "neko-" + Date.now() + ".mp4", null, (p) => prog.update(p));
+            file = dest;
+            await prog.finish("✅ Selesai, mengirim...");
+            const n = await sendVideoFile(ctx, file, "Nekopoi — " + epTitle);
+            dl.safeUnlink(file); file = null;
+            return "done (" + n + " bagian)";
+          }
           errs.push(h.name + ": host tidak dikenal (" + target.slice(0, 60) + ")");
-        } catch (e) { errs.push(g.quality + " " + h.name + ": " + String(e.message || e).slice(0, 100)); }
+        } catch (e) { if (file) { dl.safeUnlink(file); file = null; } errs.push(g.quality + " " + h.name + ": " + String(e.message || e).slice(0, 100)); }
       }
     }
     console.error("[neko] semua jalur gagal untuk " + epUrl + ":\n" + errs.join("\n"));
-    await prog.finish("Video episode ini belum bisa diunduh dari server ini.\n\nYang sudah dicoba:\n• Link tonton (Server 1-3): diblokir Cloudflare / koneksi diputus dari server ini\n• Link download (ouo.io): tidak bisa di-resolve dari server ini\n\nDi VPS biasa kedua jalur itu umumnya jalan. Sementara ini, tonton/unduh langsung:\n" + epUrl);
+    await prog.finish("❌ Link download episode ini sudah mati.\n\nBot sudah mencoba semua resolusi (" + (tried.join(", ") || "tidak ada") + ") dan semua link di tiap resolusi, tapi tidak ada yang berhasil diunduh.\n\nCoba episode lain, atau buka langsung:\n" + epUrl);
     return;
   } catch (e) {
     if (file) dl.safeUnlink(file);
@@ -839,7 +886,7 @@ async function searchToMp3(ctx, query) {
 async function handleSearch(ctx, p, arg) {
   const { reply, replyFile } = ctx;
   const q = String(arg || "").trim();
-  if (!q && p.key === "nekopoi") return reply({ text: "Nekopoi — cari serial atau pilih genre:\n\nContoh: /nekopoi shoujo ramune", buttons: [[{ text: "📚 Daftar Genre", data: "nekogenres" }], [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+  if (!q && p.key === "nekopoi") return reply({ text: "Nekopoi — cari serial atau pilih genre:\n\nContoh: /nekopoi shoujo ramune", buttons: [[{ text: "📚 Daftar Genre", data: "nekogenres" }], [{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]] });
   if (!q) return reply("Contoh: " + p.example);
   const url = q.match(URL_RE)?.[0];
 
@@ -951,7 +998,7 @@ async function handleSearch(ctx, p, arg) {
             if (episodes[i + 1]) row.push({ text: "▶️ " + shortEpLabel(episodes[i + 1].title, i + 1), data: "neko:" + id + ":" + (i + 1) });
             rows.push(row);
           }
-          rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]);
+          rows.push([{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]);
           const text = "Nekopoi — " + series.title + "\n" + episodes.length + " episode. Pilih episode yang mau diunduh:";
           if (thumb) {
             const dest = await downloadToTmp(thumb, "nekopoi-" + Date.now() + ".jpg");
@@ -1072,7 +1119,7 @@ async function handle(ctx) {
   // /dlhelp <nama> -> cara pakai satu platform; /dlhelp saja -> daftar semua.
   if (cmd === "/dlhelp") {
     const p = PLATFORMS.find((x) => x.key === arg.toLowerCase());
-    if (p && p.key === "nekopoi") return reply({ text: helpText(p), buttons: [[{ text: "📚 Daftar Genre", data: "nekogenres" }], [{ text: "⬅️ Kembali ke Menu", data: "menu:main" }]] });
+    if (p && p.key === "nekopoi") return reply({ text: helpText(p), buttons: [[{ text: "📚 Daftar Genre", data: "nekogenres" }], [{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]] });
     if (p) return reply(helpText(p));
     return reply("Menu Downloader — pilih platform:\n" + PLATFORMS.map((x) => "• " + x.label + " — " + x.cmds[0] + "  (" + x.example + ")").join("\n") + "\n\nKetik /dlhelp <nama> untuk cara pakai, contoh: /dlhelp tiktok");
   }

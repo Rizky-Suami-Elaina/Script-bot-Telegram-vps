@@ -5,3 +5,5 @@ db/*.sqlite*
 test/*.sqlite*
 *.log
 db/wa-session/
+__pycache__/
+*.pyc
