@@ -1,6 +1,6 @@
-#  Bot & AI — WhatsApp + Telegram
+# Bot & AI — WhatsApp + Telegram
 
-Bot WhatsApp (Baileys) + Telegram (grammY) dalam satu repo. Bahasa Indonesia.
+Bot WhatsApp (Baileys) + Telegram (grammY) dalam satu repo. Bahasa Indonesia. Menu tombol per kategori, semua menu memakai foto Elaina, dan semua output tombol mengedit pesan di tempat (tidak menumpuk pesan baru).
 
 ## Fitur
 
@@ -14,9 +14,34 @@ AI:
 - Chat bebas — kirim teks langsung dijawab AI (setelah setup)
 
 Downloader:
-- /dl <link> — download video (YouTube, TikTok, IG Reels, FB, X), maks 150 MB , langsung kirim link tanpa perintah /dl juga bisa
-- /mp3 <link> — YouTube ke MP3 
+- /dl <link> — download video (YouTube, TikTok, IG Reels, FB, X), maks 150 MB, langsung kirim link tanpa perintah /dl juga bisa
+- /mp3 <link> — YouTube ke MP3
+- /ytv <link> — YouTube ke video; /yta <link> — YouTube ke audio
+- Progress unduhan tampil persen (%), file otomatis dihapus setelah terkirim
+- Video Nekopoi di atas 48 MB otomatis dipecah jadi beberapa bagian
 - Kirim video (.mp4 .mov .mkv .webm) — otomatis dikonversi ke MP3, dikirim balik
+- Catatan: YouTube kadang memblokir IP VPS/datacenter ("Sign in to confirm you're not a bot"). Kalau /ytv gagal, owner bisa upload cookie YouTube lewat tombol 🍪 Cookie YouTube di menu Lainnya (atau /cookie), lalu kirim file cookies.txt — downloader akan memakai cookie itu.
+
+Nekopoi:
+- /nekopoi <judul> — cari judul, pilih episode lewat tombol, video episode langsung dikirim (bukan cuma link)
+- /nekopoi (tanpa judul) — tampilkan tombol 📚 Daftar Genre (78 genre, bisa digeser halaman)
+- Resolusi diutamakan 360p; kalau semua link 360p gagal, bot naik ke resolusi berikutnya (480p, 720p, 1080p, 4K) sampai ada yang berhasil; kalau semua gagal, bot bilang link sudah mati
+- File yang diunduh divalidasi dulu sebagai video asli sebelum dikirim
+
+Komik/Manga:
+- /komikbaru — rilisan terbaru dari situs yang dipilih
+- /komikpdf <link chapter/series> — download chapter jadi file PDF (maks 48 MB)
+- /komikimg <link chapter/series> — download chapter jadi album gambar (strip webtoon tinggi otomatis dipotong)
+- /komiksitus — pilih situs: Komiku.org, komikindo.ch, nhentai.net, doujin.desu.xxx (tersimpan per pengguna)
+- /komikgenre — pilih genre/tag dari situs yang aktif (daftar dideteksi langsung dari situsnya; nhentai pakai "Tag", 120 tag teratas dari 4.794)
+- /komikcari <judul> — cari judul komik
+- Kartu series: daftar chapter per halaman + tombol Lompat ke Ch 1; kartu chapter: tombol Chapter Sebelumnya/Berikutnya; arah tombol mengikuti urutan baca
+- Aman dipakai ramai-ramai: folder unduhan unik per pengguna
+
+Converter File (PDF ↔ DOCX):
+- /todocx — ubah PDF jadi Word (.docx)
+- /topdf — ubah Word (.docx/.doc/.odt/.rtf/.txt) jadi PDF
+- Bisa lewat menu Tools → 🔄 Convert File: setelah dipilih, bot langsung aktif menunggu file (10 menit) — tinggal kirim filenya, tanpa ketik perintah lagi. Batas file 20 MB.
 
 File & dokumen:
 - Kirim file (.log .txt .docx .pdf .csv .json .md gambar) — langsung diringkas AI
@@ -72,6 +97,7 @@ Grup & jadwal:
 - /auto sholat on|off — pengingat tiap waktu sholat
 - /auto zona wib|wita|wit — pilih zona waktu
 - /auto libur on|off — ucapan libur nasional
+- Di grup, semua balasan bot di-reply ke pesan pemicunya (termasuk balasan tombol menu)
 
 Moderasi grup (kirim dari grup target, khusus owner):
 - /mod — status + bantuan perintah
@@ -100,6 +126,7 @@ Lainnya:
 - /id — lihat ID WhatsApp/Telegram kamu (untuk daftar owner)
 - /help /menu /start — bantuan
 - /panduan — penjelasan tiap fitur (/panduan 3 untuk bagian tertentu)
+- Tombol ⬅️ Kembali di bawah setiap output mundur satu menu (kecuali output AI)
 
 Owner (khusus owner, ketik /owner — menu bernomor 1-20):
 - /ai setup/status/ganti/reset, /model, /lupa — kelola AI
@@ -111,16 +138,25 @@ Owner (khusus owner, ketik /owner — menu bernomor 1-20):
 - /backup — kirim file database ke chat ini
 - /restart — restart service bot
 - /owner stats — statistik pemakaian AI
+- /cookie — mode upload cookie YouTube (tombol 🍪 Cookie YouTube di menu Lainnya)
+- /sysinfo /systop /syslog /sysdisk — pantau VPS
 
 ## Pasang
 
 ```
 git clone https://github.com/RizkyXLoli/Script-bot-Telegram-vps
 cd Script-bot-Telegram-vps
-npm install
-cp .env.example .env
 bash setup.sh
 ```
 
-Isi BOT_TOKEN (dari @BotFather), tambah owner via menu 4 (kirim /id ke bot untuk dapat ID).
-Pairing WA: kode 8 digit muncul di log, ketik di HP > Perangkat Tertaut.
+`setup.sh` memasang semuanya sekali jalan (menu berbahasa Indonesia): Node.js 22 + `npm install`, ffmpeg, yt-dlp, poppler-utils, Python 3 + pip (curl_cffi, pdf2docx, Pillow), LibreOffice Writer, lalu membuat service systemd `elaina-bot` (Restart=always, tanpa batas RAM).
+
+Isi BOT_TOKEN (dari @BotFather) dan OWNER_ID (kirim /id ke bot untuk dapat ID Telegram kamu) — bisa lewat menu setup.sh. Pairing WA: kode 8 digit muncul di log, ketik di HP > Perangkat Tertaut.
+
+Jalankan manual (tanpa service):
+
+```
+npm install
+cp .env.example .env
+node index.js
+```
