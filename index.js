@@ -99,9 +99,9 @@ async function onMessage(ctx) {
   if (/^\/(help|menu)(\s|$)/i.test(text)) return reply({ photo: MENU_IMAGES.main, buttons: MENU_BUTTONS });
   if (/^\/panduan(\s|$)/i.test(text)) {
     const arg = text.split(/\s+/)[1] || "";
-    const key = (arg.match(/^(\d|convert|comic)$/) || [])[1];
+    const key = (arg.match(/^(\d|convert|comic|anime)$/) || [])[1];
     const body = key && GUIDE[key] ? GUIDE[key] : GUIDE_ALL;
-    const buttons = key === "1" ? MENU_1_BUTTONS : key === "2" ? MENU_2_BUTTONS : key === "3" ? MENU_3_BUTTONS : key === "4" ? MENU_4_BUTTONS : key === "5" ? MENU_5_BUTTONS : key === "6" ? MENU_6_BUTTONS : key === "7" ? (isOwner(ctx) ? MENU_7_BUTTONS : MENU_7_BUTTONS_PUBLIC) : key === "convert" ? MENU_CONVERT_BUTTONS : key === "comic" ? MENU_COMIC_BUTTONS : MENU_BACK_BUTTON;
+    const buttons = key === "1" ? MENU_1_BUTTONS : key === "2" ? MENU_2_BUTTONS : key === "3" ? MENU_3_BUTTONS : key === "4" ? MENU_4_BUTTONS : key === "5" ? MENU_5_BUTTONS : key === "6" ? MENU_6_BUTTONS : key === "7" ? MENU_7_BUTTONS : key === "8" ? (isOwner(ctx) ? MENU_8_BUTTONS : MENU_8_BUTTONS_PUBLIC) : key === "convert" ? MENU_CONVERT_BUTTONS : key === "comic" ? MENU_COMIC_BUTTONS : key === "anime" ? MENU_ANIME_BUTTONS : MENU_BACK_BUTTON;
     if (key && MENU_IMAGES[key]) return reply({ photo: MENU_IMAGES[key], buttons });
     return reply({ text: "```" + body + "```", buttons });
   }
@@ -150,7 +150,7 @@ async function onMessage(ctx) {
   if (r !== null && r !== undefined) return;
 
   const user = store.getUser(userId, platform);
-  if (user.setup_step && user.setup_step !== "idle") {
+  if (!ctx.isGroup && user.setup_step && user.setup_step !== "idle") {
     const done = await ai.handleSetupFlow({ ...ctx, text: ctx.text });
     if (done) return;
   }
@@ -270,6 +270,7 @@ Kalau mau tanya lanjutan soal file itu:
   2. ketik /tanya apa isi kesimpulannya?
 File disimpan 3 menit, maks 150 MB, APK ditolak.`,
   2: `[2] Download dan Musik
+Cara cepat: ketuk tombol platform di menu Download, lalu kirim link/judul/username-nya — bot langsung mengunduh, tanpa perlu ketik perintah.
 /dl <link>  unduh video apa pun
 /mp3 <link>  unduh jadi MP3
 /potong <link> 0:30-1:30  potong audio
@@ -303,11 +304,13 @@ Lainnya: /pin2 <url>, /pixiv <kata kunci>, /wattpadsearch <judul>, /moewalls <ka
 /quran acak         ayat random
 /ip example.com     DNS + lokasi server
 /libur              cek hari libur nasional`,
-  4: `[4] Fun dan Anime
-/quote /joke /fakta /pantun    hiburan teks
-/dadu /koin /suit batu         permainan
-/ramal /tebak /jawab /nama Budi   ramalan & kuis
+  4: `[4] Anime & Manga
+Pilih sub menu:
+  🎌 Anime — jadwal anime, wallpaper, stiker teks
+  📚 Komik/Manga — baca & unduh komik
 
+Ketuk salah satu tombol di atas untuk membuka sub menunya.`,
+  anime: `[Anime]
 /anime 5               rilisan ongoing
 /anime summer 2019     per musim
 /anime 12 juni 2025    rilis di tanggal itu
@@ -316,7 +319,11 @@ Lainnya: /pin2 <url>, /pixiv <kata kunci>, /wattpadsearch <judul>, /moewalls <ka
 /smeme halo sayang     stiker teks
 /svgif halo sayang     stiker teks bergerak
 /stiker                kirim gambar + caption ini`,
-  5: `[5] Pengingat
+  5: `[5] Fun
+/quote /joke /fakta /pantun    hiburan teks
+/dadu /koin /suit batu         permainan
+/ramal /tebak /jawab /nama Budi   ramalan & kuis`,
+  6: `[6] Pengingat
 /ingatkan 10m minum obat
 /ingatkan 2j rapat
 /ingatkan besok 08:00 olahraga
@@ -325,7 +332,7 @@ Lainnya: /pin2 <url>, /pixiv <kata kunci>, /wattpadsearch <judul>, /moewalls <ka
 /ingat hapus 3     batalkan nomor 3
 /ingat clear       hapus semua
 Tanpa tanggal = WIB, maks 400 hari.`,
-  6: `[6] Admin Grup
+  7: `[7] Admin Grup
 Hanya owner/admin grup. Bot harus admin.
 /kick        reply pesan target
 /promote     jadikan admin
@@ -338,7 +345,7 @@ Hanya owner/admin grup. Bot harus admin.
 /setname Nama Baru
 /warn        peringatan manual
 /mod antilink on   hapus link otomatis`,
-  7: `[7] Lainnya
+  8: `[8] Owner Menu
 /ping     cek bot hidup
 /id       lihat ID kamu
 /menu     daftar perintah
@@ -368,6 +375,7 @@ Batas file 20 MB.`,
 /komikbaru   rilisan komik terbaru
 /komikgenre  pilih genre/tag komik
 /komikcari   cari judul komik
+/komikcode   cari doujin Nhentai pakai kode (contoh: /komikcode 700223)
 /komiksitus  pilih situs target komik
 /komikpdf    unduh komik jadi PDF
 /komikimg    unduh komik jadi gambar
@@ -382,9 +390,11 @@ const MENU_IMAGES = {
   2: path.join(__dirname, "assets", "menu-download.jpg"),
   3: path.join(__dirname, "assets", "menu-tools.jpg"),
   4: path.join(__dirname, "assets", "menu-fun.jpg"),
-  5: path.join(__dirname, "assets", "menu-reminder.jpg"),
-  6: path.join(__dirname, "assets", "menu-admin.jpg"),
-  7: path.join(__dirname, "assets", "menu-other.jpg"),
+  5: path.join(__dirname, "assets", "menu-fun.jpg"),
+  6: path.join(__dirname, "assets", "menu-reminder.jpg"),
+  7: path.join(__dirname, "assets", "menu-admin.jpg"),
+  8: path.join(__dirname, "assets", "menu-other.jpg"),
+  anime: path.join(__dirname, "assets", "menu-fun.jpg"),
   convert: path.join(__dirname, "assets", "menu-tools.jpg"),
   comic: path.join(__dirname, "assets", "menu-fun.jpg"),
 };
@@ -393,9 +403,9 @@ const MENU_IMAGES = {
 // Callback "menu:<n>" dibuka di core/tg.js dan mengedit pesan yang sama.
 const MENU_BUTTONS = [
   [{ text: "🤖 AI & File", data: "menu:1" }, { text: "⬇️ Download", data: "menu:2" }],
-  [{ text: "🛠️ Tools", data: "menu:3" }, { text: "🎌 Fun & Anime", data: "menu:4" }],
-  [{ text: "⏰ Pengingat", data: "menu:5" }, { text: "👥 Admin Grup", data: "menu:6" }],
-  [{ text: "✨ Lainnya", data: "menu:7" }],
+  [{ text: "🛠️ Tools", data: "menu:3" }, { text: "🎌 Anime & Manga", data: "menu:4" }],
+  [{ text: "🎮 Fun", data: "menu:5" }, { text: "⏰ Pengingat", data: "menu:6" }],
+  [{ text: "👥 Admin Grup", data: "menu:7" }, { text: "👑 Owner Menu", data: "menu:8" }],
   [{ text: "⚙️ Setup AI", data: "menu:ai" }],
 ];
 const MENU_BACK_BUTTON = [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }]];
@@ -442,29 +452,37 @@ const MENU_CONVERT_BUTTONS = [
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:3" }],
 ];
 const MENU_4_BUTTONS = [
+  [{ text: "🎌 Anime", data: "menu:anime" }, { text: "📚 Komik/Manga", data: "menu:comic" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
+];
+const MENU_ANIME_BUTTONS = [
+  [{ text: "🎌 Jadwal Anime", data: "cmd:anime" }, { text: "🖼️ Wallpaper", data: "cmd:wallpaper" }],
+  [{ text: "😝 Smeme", data: "cmd:smeme" }, { text: "🎞️ Sgif", data: "cmd:svgif" }],
+  [{ text: "✨ Stiker", data: "cmd:stiker" }],
+  [{ text: "⬅️ Kembali", data: "menu:back:4" }],
+];
+const MENU_COMIC_BUTTONS = [
+  [{ text: "🆕 Rilisan Baru", data: "cmd:komikbaru" }, { text: "🌐 Pilih Situs", data: "cmd:komiksitus" }],
+  [{ text: "🏷️ Pilih Genre", data: "cmd:komikgenre" }, { text: "🔍 Cari Judul", data: "cmd:komikcari" }],
+  [{ text: "🔢 Kode Doujin", data: "cmd:komikcode" }],
+  [{ text: "📕 Download PDF", data: "cmd:komikpdf" }, { text: "🖼️ Download Gambar", data: "cmd:komikimg" }],
+  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:4" }],
+];
+const MENU_5_BUTTONS = [
   [{ text: "💬 Quote", data: "cmd:quote" }, { text: "😂 Joke", data: "cmd:joke" }],
   [{ text: "💡 Fakta", data: "cmd:fakta" }, { text: "🎭 Pantun", data: "cmd:pantun" }],
   [{ text: "🎲 Dadu", data: "cmd:dadu" }, { text: "🪙 Koin", data: "cmd:koin" }],
   [{ text: "✊ Suit", data: "cmd:suit" }, { text: "🔮 Ramal", data: "cmd:ramal" }],
   [{ text: "❓ Tebak", data: "cmd:tebak" }, { text: "✅ Jawab", data: "cmd:jawab" }],
-  [{ text: "📛 Nama", data: "cmd:nama" }, { text: "🎌 Anime", data: "cmd:anime" }],
-  [{ text: "🖼️ Wallpaper", data: "cmd:wallpaper" }, { text: "😝 Smeme", data: "cmd:smeme" }],
-  [{ text: "🎞️ Sgif", data: "cmd:svgif" }, { text: "✨ Stiker", data: "cmd:stiker" }],
-  [{ text: "📚 Komik/Manga", data: "menu:comic" }],
+  [{ text: "📛 Nama", data: "cmd:nama" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-const MENU_COMIC_BUTTONS = [
-  [{ text: "🆕 Rilisan Baru", data: "cmd:komikbaru" }, { text: "🌐 Pilih Situs", data: "cmd:komiksitus" }],
-  [{ text: "🏷️ Pilih Genre", data: "cmd:komikgenre" }, { text: "🔍 Cari Judul", data: "cmd:komikcari" }],
-  [{ text: "📕 Download PDF", data: "cmd:komikpdf" }, { text: "🖼️ Download Gambar", data: "cmd:komikimg" }],
-  [{ text: "⬅️ Kembali ke Menu", data: "menu:back:4" }],
-];
-const MENU_5_BUTTONS = [
+const MENU_6_BUTTONS = [
   [{ text: "⏰ Buat Pengingat", data: "cmd:ingatkan" }, { text: "📋 Daftar Pengingat", data: "cmd:ingatlist" }],
   [{ text: "🗑️ Hapus Pengingat", data: "cmd:ingathapus" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-const MENU_6_BUTTONS = [
+const MENU_7_BUTTONS = [
   [{ text: "👢 Kick", data: "cmd:kick" }, { text: "⬆️ Promote", data: "cmd:promote" }],
   [{ text: "⬇️ Demote", data: "cmd:demote" }, { text: "🔒 Tutup Grup", data: "cmd:tutup" }],
   [{ text: "🔓 Buka Grup", data: "cmd:buka" }, { text: "📢 Tag All", data: "cmd:tagall" }],
@@ -473,7 +491,7 @@ const MENU_6_BUTTONS = [
   [{ text: "🛡️ Mod", data: "cmd:mod" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-const MENU_7_BUTTONS = [
+const MENU_8_BUTTONS = [
   [{ text: "🏓 Ping", data: "cmd:ping" }, { text: "🆔 ID Saya", data: "cmd:id" }],
   [{ text: "📚 Panduan", data: "cmd:panduan" }, { text: "👑 Owner", data: "cmd:owner" }],
   [{ text: "⚙️ Setup AI", data: "cmd:aisetup" }, { text: "📊 Owner Stats", data: "cmd:ownerstats" }],
@@ -484,7 +502,7 @@ const MENU_7_BUTTONS = [
   [{ text: "💽 Disk", data: "cmd:sysdisk" }, { text: "🍪 Cookie YouTube", data: "cmd:cookie" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-const MENU_7_BUTTONS_PUBLIC = [
+const MENU_8_BUTTONS_PUBLIC = [
   [{ text: "🏓 Ping", data: "cmd:ping" }, { text: "🆔 ID Saya", data: "cmd:id" }],
   [{ text: "📚 Panduan", data: "cmd:panduan" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
@@ -518,38 +536,41 @@ const HELP = "```" + `MENU ELAINA BOT
 19. /ip example.com
 20. /libur  cek hari libur
 
-[4] Fun dan Anime
-21. /quote /joke /fakta /pantun
-22. /dadu /koin /suit batu
-23. /ramal /tebak /jawab /nama
-24. /anime 5  (ongoing)
-25. /anime summer 2019  (musim)
-26. /anime 12 juni 2025  (tanggal)
+[4] Anime & Manga
+21. /anime 5  (ongoing)
+22. /anime summer 2019  (musim)
+23. /anime 12 juni 2025  (tanggal)
     /anime juli 2025  (sebulan)
     atau 12/6/2025
-27. /wallpaper 1-5  (alias /wp)
-28. /smeme halo sayang  (stiker teks)
-29. /svgif halo sayang  (stiker teks bergerak)
+24. /wallpaper 1-5  (alias /wp)
+25. /smeme halo sayang  (stiker teks)
+26. /svgif halo sayang  (stiker teks bergerak)
     gambar + /stiker  (meme)
+27. /komikbaru /komikcari /komikpdf /komikimg
 
-[5] Pengingat
-30. /ingatkan 10m minum obat
-31. /ingat list
-32. /ingat hapus 3
+[5] Fun
+28. /quote /joke /fakta /pantun
+29. /dadu /koin /suit batu
+30. /ramal /tebak /jawab /nama
 
-[6] Admin Grup
-33. /kick /promote /demote
-34. /tutup /buka  kunci grup
-35. /tagall pesan
-36. /admin /info  data grup
-37. /setname Nama Baru
-38. /warn  peringatan manual
-39. /mod  filter kata & link
+[6] Pengingat
+31. /ingatkan 10m minum obat
+32. /ingat list
+33. /ingat hapus 3
 
-[7] Lainnya
-40. /ping /id
-41. /menu
-42. /panduan  cara pakai
+[7] Admin Grup
+34. /kick /promote /demote
+35. /tutup /buka  kunci grup
+36. /tagall pesan
+37. /admin /info  data grup
+38. /setname Nama Baru
+39. /warn  peringatan manual
+40. /mod  filter kata & link
+
+[8] Owner Menu
+41. /ping /id
+42. /menu
+43. /panduan  cara pakai
 
 Owner: /owner` + "```";
 

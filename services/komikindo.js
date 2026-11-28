@@ -100,7 +100,9 @@ function parseSeriesLinks(html, limit) {
       const text = decodeHtml(m[3].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
       title = text && text.length > 1 && text.length < 120 ? text : titleFromSlug(slug);
     }
-    items.push({ title, slug, seriesUrl: url, site: "komikindo" });
+    const imgM = m[3].match(/<img[^>]+src="([^"]+)"/i);
+    const cover = imgM ? imgM[1] : null;
+    items.push({ title, slug, seriesUrl: url, cover, site: "komikindo" });
     if (items.length >= (limit || 10)) break;
   }
   return items;

@@ -149,14 +149,18 @@ async function startTG(onMessage, onFile) {
           for (const b of row) kb.text(b.text, b.data);
           kb.row();
         }
-        if (t.photo && toReplyPhoto) return toReplyPhoto(t.photo, { reply_markup: kb });
+        if (t.photo && toReplyPhoto) {
+          const extra = { reply_markup: kb };
+          if (t.text) { extra.caption = tgFmt(String(t.text).slice(0, 1000)); extra.parse_mode = "HTML"; }
+          return toReplyPhoto(t.photo, extra);
+        }
         return toReply(tgFmt(t.text || ""), { reply_markup: kb });
       }
       if (t && typeof t === "object" && t.noBack) {
         return toReply(tgFmt(t.text), {});
       }
       const kb = new InlineKeyboard();
-      const backTo = (t && typeof t === "object" && typeof t.backTo === "string" && /^(main|[1-7]|ai|convert|comic)$/.test(t.backTo)) ? t.backTo : "main";
+      const backTo = (t && typeof t === "object" && typeof t.backTo === "string" && /^(main|[1-8]|ai|convert|comic|anime)$/.test(t.backTo)) ? t.backTo : "main";
       kb.text("⬅️ Kembali ke Menu", "menu:back:" + backTo);
       const text = t && typeof t === "object" ? t.text : t;
       return toReply(tgFmt(text), { reply_markup: kb });
@@ -174,17 +178,18 @@ async function startTG(onMessage, onFile) {
       let isMenu = false;
       let menuKey = null;
       if (/^menu:main$/.test(data)) { text = "/menu"; isMenu = true; menuKey = "main"; }
-      else if (/^menu:[1-7]$/.test(data)) { text = "/panduan " + data.slice(5); isMenu = true; menuKey = data.slice(5); }
+      else if (/^menu:[1-8]$/.test(data)) { text = "/panduan " + data.slice(5); isMenu = true; menuKey = data.slice(5); }
       else if (/^menu:ai$/.test(data)) { text = "/ai setup"; isMenu = true; menuKey = "ai"; }
       else if (/^menu:convert$/.test(data)) { text = "/panduan convert"; isMenu = true; menuKey = "convert"; }
       else if (/^menu:comic$/.test(data)) { text = "/panduan comic"; isMenu = true; menuKey = "comic"; }
-      else if (/^menu:back:(main|[1-7]|ai|convert|comic)$/.test(data)) { const key = data.slice(10); text = navTextFor(key); isMenu = true; menuKey = key; }
+      else if (/^menu:anime$/.test(data)) { text = "/panduan anime"; isMenu = true; menuKey = "anime"; }
+      else if (/^menu:back:(main|[1-8]|ai|convert|comic|anime)$/.test(data)) { const key = data.slice(10); text = navTextFor(key); isMenu = true; menuKey = key; }
       else if (/^cmd:[a-z]+$/.test(data)) {
         const CMD_MAP = { aisetup: "/ai setup", aistatus: "/ai status", aiganti: "/ai ganti", ownerstats: "/owner stats", ingatlist: "/ingat list", ingathapus: "/ingat hapus" };
         const k = data.slice(4);
         text = CMD_MAP[k] || ("/" + k); isMenu = true;
       }
-      else if (/^dl:[a-z]+$/.test(data)) { text = "/dlhelp " + data.slice(3); isMenu = true; }
+      else if (/^dl:[a-z]+$/.test(data)) { text = "/dlpilih " + data.slice(3); isMenu = true; }
       else if (/^neko:[a-z0-9]+:\d+$/.test(data)) {
         const [, id, idx] = data.split(":");
         text = "/nekodl " + id + " " + idx; isMenu = true;
@@ -294,13 +299,20 @@ async function startTG(onMessage, onFile) {
           return;
         }
         const rp = cbMsgId ? { reply_parameters: { message_id: cbMsgId } } : {};
-        if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "", ...rp });
-        else if (/\.(jpg|jpeg|png|webp)$/i.test(fp)) {
-          if (/^https?:\/\//i.test(fp)) await ctx.replyWithPhoto(fp, { caption: (cap || "").slice(0, 1000), ...rp });
-          else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...rp });
+        const send = async (opts) => {
+          if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "", ...opts });
+          else if (/\.(jpg|jpeg|png|webp)$/i.test(fp)) {
+            if (/^https?:\/\//i.test(fp)) await ctx.replyWithPhoto(fp, { caption: (cap || "").slice(0, 1000), ...opts });
+            else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+          }
+          else if (/\.(pdf|docx|doc|zip|cbz|epub|txt|odt)$/i.test(fp)) await ctx.replyWithDocument(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+          else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+        };
+        try { await send(rp); }
+        catch (e) {
+          if (/message to be replied not found/i.test(e.message || "")) await send({});
+          else throw e;
         }
-        else if (/\.(pdf|docx|doc|zip|cbz|epub|txt|odt)$/i.test(fp)) await ctx.replyWithDocument(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...rp });
-        else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...rp });
       };
       await onMessage({
         userId, platform: "tg", text, isGroup: isGroupCb, senderName, senderUser,
@@ -313,21 +325,21 @@ async function startTG(onMessage, onFile) {
         sendAlbum: async (items) => {
           const fs2 = require("fs"), { InputFile } = require("grammy");
           const rp = srcMsgId ? { reply_parameters: { message_id: srcMsgId } } : {};
+          const buildBatch = (start) => items.slice(start, start + 10).map((it, j) => {
+            let media = it.img;
+            if (!/^https?:\/\//i.test(it.img)) {
+              try { media = new InputFile(fs2.createReadStream(it.img)); }
+              catch { media = it.img; }
+            }
+            return {
+              type: "photo", media,
+              ...(start + j === 0 && it.caption ? { caption: it.caption.slice(0, 1000) } : {}),
+            };
+          });
           for (let i = 0; i < items.length; i += 10) {
-            const batch = items.slice(i, i + 10).map((it, j) => {
-              let media = it.img;
-              if (!/^https?:\/\//i.test(it.img)) {
-                try { media = new InputFile(fs2.createReadStream(it.img)); }
-                catch { media = it.img; }
-              }
-              return {
-                type: "photo", media,
-                ...(i + j === 0 && it.caption ? { caption: it.caption.slice(0, 1000) } : {}),
-              };
-            });
-            try { await ctx.replyWithMediaGroup(batch, rp); }
+            try { await ctx.replyWithMediaGroup(buildBatch(i), rp); }
             catch (e) {
-              if (/message to be replied not found/i.test(e.message || "")) await ctx.replyWithMediaGroup(batch);
+              if (/message to be replied not found/i.test(e.message || "")) await ctx.replyWithMediaGroup(buildBatch(i));
               else throw e;
             }
           }
@@ -337,7 +349,12 @@ async function startTG(onMessage, onFile) {
             return await ctx.api.editMessageText(ctx.chat.id, messageId, String(text).slice(0, 4000), { ...(extra || {}) });
           } catch (e) {
             if (/message is not modified/i.test(e.message || "")) return true;
-            throw e;
+            try {
+              return await ctx.api.editMessageCaption(ctx.chat.id, messageId, String(text).slice(0, 1000), { ...(extra || {}) });
+            } catch (e2) {
+              if (/message is not modified/i.test(e2.message || "")) return true;
+              throw e;
+            }
           }
         },
         viaButton: true,
@@ -392,38 +409,56 @@ async function startTG(onMessage, onFile) {
             await ctx.reply("File di atas 150 MB, tidak bisa dikirim.", { reply_parameters: { message_id: ctx.message.message_id } });
             return;
           }
-          if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "", reply_parameters: { message_id: ctx.message.message_id } });
-          else if (/\.(jpg|jpeg|png|webp)$/i.test(fp)) {
-            if (/^https?:\/\//i.test(fp)) await ctx.replyWithPhoto(fp, { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
-            else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
+          const rp = { reply_parameters: { message_id: ctx.message.message_id } };
+          const send = async (opts) => {
+            if (fp.endsWith(".mp3")) await ctx.replyWithAudio(new (require("grammy").InputFile)(fp), { caption: cap || "", ...opts });
+            else if (/\.(jpg|jpeg|png|webp)$/i.test(fp)) {
+              if (/^https?:\/\//i.test(fp)) await ctx.replyWithPhoto(fp, { caption: (cap || "").slice(0, 1000), ...opts });
+              else await ctx.replyWithPhoto(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+            }
+            else if (/\.(pdf|docx|doc|zip|cbz|epub|txt|odt)$/i.test(fp)) await ctx.replyWithDocument(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+            else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), ...opts });
+          };
+          try { await send(rp); }
+          catch (e) {
+            if (/message to be replied not found/i.test(e.message || "")) await send({});
+            else throw e;
           }
-          else if (/\.(pdf|docx|doc|zip|cbz|epub|txt|odt)$/i.test(fp)) await ctx.replyWithDocument(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
-          else await ctx.replyWithVideo(new (require("grammy").InputFile)(fp), { caption: (cap || "").slice(0, 1000), reply_parameters: { message_id: ctx.message.message_id } });
         },
         editMessage: async (messageId, text, extra) => {
           try {
             return await ctx.api.editMessageText(ctx.chat.id, messageId, String(text).slice(0, 4000), { ...(extra || {}) });
           } catch (e) {
             if (/message is not modified/i.test(e.message || "")) return true;
-            throw e;
+            try {
+              return await ctx.api.editMessageCaption(ctx.chat.id, messageId, String(text).slice(0, 1000), { ...(extra || {}) });
+            } catch (e2) {
+              if (/message is not modified/i.test(e2.message || "")) return true;
+              throw e;
+            }
           }
         },
         sendAlbum: async (items) => {
-          
+
           const fs2 = require("fs"), { InputFile } = require("grammy");
+          const rp = { reply_parameters: { message_id: ctx.message.message_id } };
+          const buildBatch = (start) => items.slice(start, start + 10).map((it, j) => {
+            let media = it.img;
+            if (!/^https?:\/\//i.test(it.img)) {
+              try { media = new InputFile(fs2.createReadStream(it.img)); }
+              catch { media = it.img; }
+            }
+            return {
+              type: "photo", media,
+              ...(start + j === 0 && it.caption ? { caption: it.caption.slice(0, 1000) } : {}),
+            };
+          });
           for (let i = 0; i < items.length; i += 10) {
-            const batch = items.slice(i, i + 10).map((it, j) => {
-              let media = it.img;
-              if (!/^https?:\/\//i.test(it.img)) {
-                try { media = new InputFile(fs2.createReadStream(it.img)); }
-                catch { media = it.img; }
-              }
-              return {
-                type: "photo", media,
-                ...(i + j === 0 && it.caption ? { caption: it.caption.slice(0, 1000) } : {}),
-              };
-            });
-            await ctx.replyWithMediaGroup(batch, { reply_parameters: { message_id: ctx.message.message_id } });
+            try { await ctx.replyWithMediaGroup(buildBatch(i), rp); }
+            catch (e) {
+              if (/message to be replied not found/i.test(e.message || "")) await ctx.replyWithMediaGroup(buildBatch(i));
+              else throw e;
+            }
           }
         },
         confirmUpdate: async () => {
@@ -587,7 +622,9 @@ async function startTG(onMessage, onFile) {
     } catch (e) { log.error("welcome TG: " + e.message); }
   });
 
-  bot.start();
+  const { run } = require("@grammyjs/runner");
+  try { await bot.init(); await bot.api.deleteWebhook(); } catch {}
+  run(bot);
   try { require("./scheduler").registerTG(bot); } catch {}
   log.info("Telegram terhubung.");
   return bot;

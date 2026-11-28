@@ -102,7 +102,7 @@ function toChapterEntry(manga) {
 }
 function toSeriesEntry(manga) {
   const ch = latestChapter(manga);
-  return { title: manga.title, slug: manga.slug, seriesUrl: BASE + "/manga/" + manga.slug + "/", chapter: ch ? ch.chapter_number : undefined, chapterId: ch ? ch.id : undefined, url: ch ? API + "/chapters/" + ch.id : BASE + "/manga/" + manga.slug + "/", site: "doujin" };
+  return { title: manga.title, slug: manga.slug, seriesUrl: BASE + "/manga/" + manga.slug + "/", chapter: ch ? ch.chapter_number : undefined, chapterId: ch ? ch.id : undefined, url: ch ? API + "/chapters/" + ch.id : BASE + "/manga/" + manga.slug + "/", cover: manga.cover_url || null, site: "doujin" };
 }
 function toList(arr) {
   return (Array.isArray(arr) ? arr : []).filter((m) => m && m.slug && m.title);

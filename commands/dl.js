@@ -57,6 +57,22 @@ function findPlatform(cmd) {
   const c = String(cmd || "").toLowerCase();
   return PLATFORMS.find((p) => p.cmds.includes(c)) || null;
 }
+const DL_PENDING = new Map();
+const DL_PENDING_TTL = 10 * 60 * 1000;
+function setDlPending(userId, key) { DL_PENDING.set(userId, { key, at: Date.now() }); }
+function getDlPending(userId) {
+  const p = DL_PENDING.get(userId);
+  if (!p) return null;
+  if (Date.now() - p.at > DL_PENDING_TTL) { DL_PENDING.delete(userId); return null; }
+  return p;
+}
+function clearDlPending(userId) { DL_PENDING.delete(userId); }
+function dlPrompt(p) {
+  if (p.key === "sfile") return "📄 Sfile\n\nKirim link file untuk mengunduh, atau kata kunci untuk mencari.\nContoh unduh: https://sfile.mobi/xxxx\nContoh cari: kata kunci file\n\n(Ketik /batal untuk membatalkan.)";
+  if (p.user) return "👤 " + p.label + "\n\nKirim username Instagram-nya.\nContoh: " + p.example + "\n\n(Ketik /batal untuk membatalkan.)";
+  if (p.search) return "🔍 " + p.label + "\n\nKirim judul / kata kuncinya.\nContoh: " + p.example + "\n\n(Ketik /batal untuk membatalkan.)";
+  return "⬇️ " + p.label + "\n\nKirim link-nya.\nContoh: " + p.example + "\n\n(Ketik /batal untuk membatalkan.)";
+}
 function findSosmedUrl(text) {
   const m = (text || "").match(URL_RE);
   if (m && SOSMED_RE.test(m[0])) return m[0];
@@ -1115,6 +1131,36 @@ async function handle(ctx) {
   const seg0 = String(text || "").trim().match(/^\/[^@\s]+/);
   const cmd = (seg0 ? seg0[0] : "").toLowerCase();
   const arg = String(text || "").replace(/^\/\S+\s*/, "").trim();
+
+  // /dlpilih <nama> -> tombol Download: bot siap, pengguna tinggal kirim link/judul/username.
+  if (cmd === "/dlpilih") {
+    const p = PLATFORMS.find((x) => x.key === arg.toLowerCase());
+    if (!p) return reply("Platform tidak dikenal.");
+    setDlPending(ctx.userId, p.key);
+    return reply(dlPrompt(p));
+  }
+  if (cmd === "/batal") {
+    if (!getDlPending(ctx.userId)) return null;
+    clearDlPending(ctx.userId);
+    return reply("Dibatalkan. Ketuk tombol Download lagi kalau mau mengunduh.");
+  }
+  // Mode tunggu-input download: kiriman teks biasa (bukan perintah) dipakai sebagai
+  // link/judul/username untuk platform yang dipilih lewat tombol. Perintah lain membatalkannya.
+  const raw = String(text || "").trim();
+  if (raw && !raw.startsWith("/")) {
+    const pend = getDlPending(ctx.userId);
+    if (pend) {
+      clearDlPending(ctx.userId);
+      const p = PLATFORMS.find((x) => x.key === pend.key);
+      if (!p) return reply("Platform tidak dikenal.");
+      if (p.key === "sfile") {
+        const isUrl = URL_RE.test(raw);
+        return handle({ ...ctx, text: isUrl ? "/sfile down " + raw : "/sfile search " + raw });
+      }
+      return handle({ ...ctx, text: p.cmds[0] + " " + raw });
+    }
+  }
+  if (raw.startsWith("/")) clearDlPending(ctx.userId);
 
   // /dlhelp <nama> -> cara pakai satu platform; /dlhelp saja -> daftar semua.
   if (cmd === "/dlhelp") {

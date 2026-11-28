@@ -134,7 +134,16 @@ async function search(query, limit) {
       bySlug.set(slug, { title: titleFromSlug(slug), slug, chapter: ch, url: absUrl(m[1]), site: "komiku" });
     }
   }
-  return [...bySlug.values()].slice(0, limit || 10);
+  const list = [...bySlug.values()].slice(0, limit || 10);
+  const covers = await Promise.allSettled(list.map(async (it) => {
+    try {
+      const chHtml = await fetchHtml(it.url);
+      const om = chHtml.match(/<meta[^>]*og:image[^>]*content="([^"]+)"/i);
+      return om ? om[1] : null;
+    } catch { return null; }
+  }));
+  list.forEach((it, i) => { it.cover = covers[i].status === "fulfilled" ? covers[i].value : null; });
+  return list;
 }
 async function getSeries(url) {
   const html = await fetchHtml(url);

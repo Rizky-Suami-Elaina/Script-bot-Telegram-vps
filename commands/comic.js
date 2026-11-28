@@ -49,6 +49,19 @@ function getSearchPending(userId) {
 function clearSearchPending(userId) {
   COMIC_SEARCH_PENDING.delete(userId);
 }
+const COMIC_CODE_PENDING = new Map();
+const CODE_TTL_MS = 10 * 60 * 1000;
+function setCodePending(userId) {
+  COMIC_CODE_PENDING.set(userId, { ts: Date.now() });
+}
+function getCodePending(userId) {
+  const v = COMIC_CODE_PENDING.get(userId);
+  if (!v || Date.now() - v.ts > CODE_TTL_MS) { COMIC_CODE_PENDING.delete(userId); return null; }
+  return v;
+}
+function clearCodePending(userId) {
+  COMIC_CODE_PENDING.delete(userId);
+}
 function backRow() {
   return [{ text: "⬅️ Kembali", data: "menu:comic" }];
 }
@@ -149,6 +162,43 @@ async function showChapterCard(ctx, entry, nav) {
   });
   return true;
 }
+async function showCodeCard(ctx, g) {
+  const entry = { title: g.title, chapter: g.numPages, url: g.url, site: "nhentai" };
+  const id = storePut({ type: "chapter", title: entry.title, chapter: entry.chapter, url: entry.url, site: "nhentai" });
+  const buttons = [
+    [{ text: "📕 Download PDF", data: "comicdl:" + id + ":pdf" }],
+    [{ text: "🖼️ Download Gambar", data: "comicdl:" + id + ":img" }],
+    backRow(),
+  ];
+  const shortTitle = entry.title.length > 150 ? entry.title.slice(0, 150) + "…" : entry.title;
+  const caption = shortTitle + " — " + g.numPages + " halaman\nKode: #" + g.id + " | nhentai.net\n\nPilih format unduhan:";
+  if (g.thumb) {
+    await ctx.reply({ photo: g.thumb, text: caption, buttons });
+    return true;
+  }
+  return await showChapterCard(ctx, entry);
+}
+async function doCodeLookup(ctx, input) {
+  const s = String(input || "").trim();
+  let code = null;
+  const urlMatch = parseNhentaiUrl(s);
+  if (urlMatch) code = urlMatch.galleryId;
+  else {
+    const numMatch = s.match(/^(\d{1,7})$/);
+    if (numMatch) code = parseInt(numMatch[1], 10);
+  }
+  if (!code) {
+    await ctx.reply("❌ Kode tidak dikenali.\nMasukkan angka kode Nhentai saja, contoh: 700223\natau link galeri https://nhentai.net/g/700223/");
+    return true;
+  }
+  try {
+    const g = await nhentai.getGallery(code);
+    return await showCodeCard(ctx, g);
+  } catch (e) {
+    await ctx.reply("❌ Galeri #" + code + " tidak ditemukan atau gagal dibuka: " + (e.message || e));
+    return true;
+  }
+}
 async function showSeriesCard(ctx, series, page) {
   const total = series.chapters.length;
   const totalPages = Math.max(1, Math.ceil(total / 10));
@@ -241,23 +291,37 @@ async function doSearch(ctx, query) {
     }
     const rows = [];
     const lines = [];
-    items.forEach((it, i) => {
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      const cover = it.cover || it.thumb || null;
+      let id;
+      let label;
       if (it.chapter !== undefined && it.chapter !== null && it.url) {
-        const id = storePut({ type: "chapter", title: it.title, chapter: it.chapter, url: it.url, site });
-        const label = it.title + " — " + chLabel({ title: it.title, chapter: it.chapter, site });
-        rows.push([{ text: label, data: "comic:" + id }]);
-        lines.push((i + 1) + ". " + label);
+        id = storePut({ type: "chapter", title: it.title, chapter: it.chapter, url: it.url, site });
+        label = it.title + " — " + chLabel({ title: it.title, chapter: it.chapter, site });
       } else {
-        const id = storePut({ type: "series", title: it.title, url: it.seriesUrl, site });
-        rows.push([{ text: it.title, data: "comic:" + id }]);
-        lines.push((i + 1) + ". " + it.title);
+        id = storePut({ type: "series", title: it.title, url: it.seriesUrl, site });
+        label = it.title;
       }
-    });
-    rows.push(backRow());
-    await ctx.reply({
-      text: "🔍 Hasil pencarian \"" + q + "\" — " + ((s && s.name) || site) + "\n\n" + lines.join("\n") + "\n\nKetuk judul untuk memilih format unduhan:",
-      buttons: rows,
-    });
+      if (cover) {
+        const cap = (label.length > 150 ? label.slice(0, 150) + "…" : label) + "\n\nKetuk untuk memilih format unduhan:";
+        await ctx.reply({
+          photo: cover,
+          text: cap,
+          buttons: [[{ text: "📖 Buka", data: "comic:" + id }], backRow()],
+        });
+      } else {
+        rows.push([{ text: label, data: "comic:" + id }]);
+        lines.push((idx + 1) + ". " + label);
+      }
+    }
+    if (rows.length) {
+      rows.push(backRow());
+      await ctx.reply({
+        text: "🔍 Hasil pencarian \"" + q + "\" — " + ((s && s.name) || site) + "\n\n" + lines.join("\n") + "\n\nKetuk judul untuk memilih format unduhan:",
+        buttons: rows,
+      });
+    }
   } catch (e) {
     await ctx.reply("❌ Gagal mencari: " + (e.message || e));
   }
@@ -313,6 +377,10 @@ async function handle(ctx) {
   let m;
   if (text.startsWith("/")) {
     clearSearchPending(ctx.userId);
+    clearCodePending(ctx.userId);
+  } else if (text && getCodePending(ctx.userId)) {
+    clearCodePending(ctx.userId);
+    return await doCodeLookup(ctx, text);
   } else if (text && getSearchPending(ctx.userId)) {
     clearSearchPending(ctx.userId);
     return await doSearch(ctx, text);
@@ -453,12 +521,24 @@ async function handle(ctx) {
   if ((m = text.match(/^\/(komikcari)(?:\s+(.+))?$/i))) {
     const arg = (m[2] || "").trim();
     if (!arg) {
+      clearCodePending(ctx.userId);
       setSearchPending(ctx.userId);
       await ctx.reply("🔍 Cari Judul Komik\n\nKetik judul komik yang dicari:");
       return true;
     }
     clearSearchPending(ctx.userId);
     return await doSearch(ctx, arg);
+  }
+  if ((m = text.match(/^\/(komikcode)(?:\s+(.+))?$/i))) {
+    const arg = (m[2] || "").trim();
+    if (!arg) {
+      clearSearchPending(ctx.userId);
+      setCodePending(ctx.userId);
+      await ctx.reply("🔢 Kode Doujin — nhentai.net\n\nMasukkan kode doujin Nhentai (angka saja, contoh: 700223):");
+      return true;
+    }
+    clearCodePending(ctx.userId);
+    return await doCodeLookup(ctx, arg);
   }
   if ((m = text.match(/^\/(komikpdf|komikimg)(?:\s+(.+))?$/i))) {
     const fmt = m[1].toLowerCase() === "komikpdf" ? "pdf" : "img";

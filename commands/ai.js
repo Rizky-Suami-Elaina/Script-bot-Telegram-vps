@@ -163,6 +163,7 @@ async function handleSetupFlow(ctx) {
   const step = user.setup_step || "idle";
   const t = text.trim();
   if (t.startsWith("/")) return null;
+  if (/^https?:\/\//i.test(t)) return false;
 
   if (step === "provider") {
     let url = null;

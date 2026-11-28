@@ -20,6 +20,7 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
+    "@grammyjs/runner": "^2.0.3",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "dotenv": "^16.6.1",
     "grammy": "^1.33.0",

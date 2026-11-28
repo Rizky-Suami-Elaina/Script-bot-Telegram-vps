@@ -48,12 +48,14 @@ function galleryTitle(g) {
   return cleanTitle(t.pretty || t.english || g.english_title || g.title || ("nhentai #" + g.id));
 }
 function toEntry(g) {
+  const thumbPath = typeof g.thumbnail === "string" ? g.thumbnail : (g.thumbnail && g.thumbnail.path);
   return {
     title: galleryTitle(g),
     galleryId: g.id,
     chapter: g.num_pages || (g.pages ? g.pages.length : 0),
     numPages: g.num_pages || (g.pages ? g.pages.length : 0),
     url: BASE + "/g/" + g.id + "/",
+    thumb: thumbPath ? "https://t.nhentai.net/" + thumbPath : null,
     site: "nhentai",
   };
 }
@@ -85,12 +87,15 @@ async function getGenres() {
 }
 async function getGallery(id) {
   const j = await fetchJson(API + "/galleries/" + id);
+  const thumbPath = j.thumbnail && j.thumbnail.path;
+  const thumb = thumbPath ? "https://t.nhentai.net/" + thumbPath : ((j.pages && j.pages[0]) ? IMG + "/" + j.pages[0].path : null);
   return {
     id: j.id,
     mediaId: j.media_id,
     title: galleryTitle(j),
     numPages: j.num_pages || (j.pages ? j.pages.length : 0),
     pages: (j.pages || []).map((p) => ({ number: p.number, path: p.path, width: p.width, height: p.height })),
+    thumb,
     url: BASE + "/g/" + j.id + "/",
     site: "nhentai",
   };
