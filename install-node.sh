@@ -1,6 +1,4 @@
 #!/bin/bash
-# install-node.sh — pasang Node.js 22 system-wide (Ubuntu/Debian) via NodeSource.
-# Jalankan sekali: bash install-node.sh
 set -e
 
 if command -v node >/dev/null 2>&1; then
