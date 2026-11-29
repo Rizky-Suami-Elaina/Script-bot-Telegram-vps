@@ -35,13 +35,6 @@ async function startTG(onMessage, onFile) {
     return null;
   }
   const { Bot } = require("grammy");
-  // Di cloud ini, akses internet lewat proxy. node-fetch bawaan grammY
-  // tidak memakai proxy dan gagal TLS, jadi pakai global fetch (undici)
-  // yang menghormati proxy, dengan hanya meneruskan method/headers/body.
-  // PENTING: upload file (sendPhoto/sendVideo/sendAudio/dokumen) memakai
-  // body stream/FormData — undici WAJIB diberi duplex: "half", kalau tidak
-  // semua kirim file gagal dengan "Network request for 'sendPhoto' failed!"
-  // (teks biasa tetap jalan karena bodinya string, bukan stream).
   const proxyFetch = (url, init = {}) => {
     const { method, headers, body } = init;
     const opts = { method, headers, body };
@@ -245,13 +238,6 @@ async function startTG(onMessage, onFile) {
           throw e;
         }
       };
-      // Menu tombol: edit pesan yang sama, jangan kirim pesan baru.
-      // Cek jenis pesan asal SEKALI di awal supaya tidak ada panggilan API
-      // yang terbuang: pesan teks -> editMessageText langsung; pesan foto
-      // + teks pendek -> editMessageCaption langsung; sisanya (foto + teks
-      // panjang) -> hapus lalu kirim baru. Tanpa pengecekan ini, bot sempat
-      // mencoba edit yang pasti gagal dulu (1-2 panggilan sia-sia) sehingga
-      // output terasa lambat.
       const srcMsg = (ctx.callbackQuery && ctx.callbackQuery.message) || null;
       const srcIsPhoto = !!(srcMsg && srcMsg.photo);
       const editReplyBase = rich(async (m, extra) => {
@@ -289,9 +275,6 @@ async function startTG(onMessage, onFile) {
       const editReply = withBackTo(editReplyBase, returnMenu);
       const baseNormalReply = rich((m, extra) => sendThreaded((o) => ctx.reply(String(m).slice(0, 4000), { parse_mode: "HTML", ...o }), extra), (photo, extra) => sendThreaded(async (o) => { const sent = await ctx.replyWithPhoto(photoMedia(photo), o); cachePhotoId(photo, sent); return sent; }, extra));
       const normalReply = withBackTo(baseNormalReply, returnMenu);
-      // Tombol unduh (mis. episode Nekopoi) harus bisa mengirim file, jadi
-      // replyFile di sini nyata — bukan stub. Dulu stub, sehingga perintah
-      // dari tombol tidak pernah bisa mengirim foto/video.
       const cbMsgId = ctx.callbackQuery.message ? ctx.callbackQuery.message.message_id : undefined;
       const cbReplyFile = async (fp, cap) => {
         if (fs.statSync(fp).size > 150 * 1024 * 1024) {
