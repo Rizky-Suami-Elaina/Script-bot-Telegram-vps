@@ -398,9 +398,6 @@ const MENU_IMAGES = {
   convert: path.join(__dirname, "assets", "menu-tools.jpg"),
   comic: path.join(__dirname, "assets", "menu-fun.jpg"),
 };
-
-// Menu tombol Telegram — layout 2 kolom, 1 tombol per kategori.
-// Callback "menu:<n>" dibuka di core/tg.js dan mengedit pesan yang sama.
 const MENU_BUTTONS = [
   [{ text: "🤖 AI & File", data: "menu:1" }, { text: "⬇️ Download", data: "menu:2" }],
   [{ text: "🛠️ Tools", data: "menu:3" }, { text: "🎌 Anime & Manga", data: "menu:4" }],
@@ -409,8 +406,6 @@ const MENU_BUTTONS = [
   [{ text: "⚙️ Setup AI", data: "menu:ai" }],
 ];
 const MENU_BACK_BUTTON = [[{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }]];
-// Sub-tombol di dalam kategori [2] Download — semua 28 downloader Elaina-MD2.
-// Callback "dl:<key>" dibuka di core/tg.js -> "/dlhelp <key>" (pesan baru, menu tetap bisa diklik).
 const MENU_1_BUTTONS = [
   [{ text: "⚙️ Setup AI", data: "cmd:aisetup" }, { text: "📊 Status AI", data: "cmd:aistatus" }],
   [{ text: "🔄 Ganti Model", data: "cmd:aiganti" }, { text: "❓ Tanya File", data: "cmd:tanya" }],
@@ -433,9 +428,6 @@ const MENU_2_BUTTONS = [
   [{ text: "📖 Nekopoi", data: "dl:nekopoi" }, { text: "📥 Fetch Link", data: "dl:fetch" }],
   [{ text: "⬅️ Kembali ke Menu", data: "menu:back:main" }],
 ];
-// Sub-tombol di dalam kategori [7] Lainnya — 2 kolom, rapi.
-// Callback "cmd:<nama>" dibuka di core/tg.js dan dikirim sebagai pesan baru,
-// supaya menu Lainnya-nya tetap bisa diklik lagi.
 const MENU_3_BUTTONS = [
   [{ text: "🧮 Kalkulator", data: "cmd:kalk" }, { text: "🌤️ Cuaca", data: "cmd:cuaca" }],
   [{ text: "🔤 Translate", data: "cmd:tr" }, { text: "📖 Wikipedia", data: "cmd:wiki" }],
