@@ -13,6 +13,8 @@ const wpCmd = require("./commands/wallpaper");
 const reminderCmd = require("./commands/reminder");
 const utilityCmd = require("./commands/utility");
 const sysmonCmd = require("./commands/sysmon");
+const { attachMonitoring, notifyStartup, startHealthCheck } = require("./core/monitor");
+const { sweepStartup, startSweeper } = require("./core/temp");
 const { chatReply } = ai;
 
 const PREFIX = process.env.PREFIX || "/";
@@ -26,6 +28,136 @@ function isOwner(ctx) {
   return false;
 }
 
+const dlLimits = new Map();
+function dlLimitKey(ctx) {
+  return String(ctx.userId || ctx.senderUser || ctx.chatId || "");
+}
+function dlKindFor(text) {
+  const t = (text || "").toLowerCase();
+  if (t.indexOf("komikpdf") !== -1 || t.indexOf("topdf") !== -1 || t.indexOf("todocx") !== -1) return "heavy";
+  if (t.indexOf("komikimg") !== -1 || t.indexOf("komikdl") !== -1 || t.indexOf("nekopoi") !== -1 || t.indexOf("nhentai") !== -1 || t.indexOf("doujin") !== -1) return "comic";
+  if (t.indexOf("/dl") !== -1 || t.indexOf("/mp3") !== -1 || t.indexOf("/ytv") !== -1 || t.indexOf("/yta") !== -1 || t.indexOf("http://") !== -1 || t.indexOf("https://") !== -1) return "download";
+  return "";
+}
+function checkDownloadLimit(ctx, kind) {
+  if (isOwner(ctx)) return null;
+  const key = dlLimitKey(ctx);
+  if (!key) return null;
+  const now = Date.now();
+  let st = dlLimits.get(key);
+  if (!st) {
+    st = { active: 0, heavy: 0, stamps: [], comicStamps: [] };
+    dlLimits.set(key, st);
+  }
+  st.stamps = st.stamps.filter(function (x) { return now - x < 10 * 60 * 1000; });
+  st.comicStamps = st.comicStamps.filter(function (x) { return now - x < 5 * 60 * 1000; });
+  if (kind === "comic" && st.comicStamps.length >= 2) {
+    const wait = Math.ceil((5 * 60 * 1000 - (now - st.comicStamps[0])) / 1000);
+    return "Batas komik/doujin: maks 2 chapter atau kode per 5 menit. Coba lagi dalam " + wait + " detik ya.";
+  }
+  if (kind === "heavy" && st.heavy >= 1) {
+    return "Kamu sudah punya 1 tugas berat yang berjalan. Tunggu sampai selesai dulu ya.";
+  }
+  if (st.active >= 2) {
+    return "Kamu sudah punya 2 unduhan aktif. Tunggu salah satunya selesai dulu ya.";
+  }
+  if (st.stamps.length >= 5) {
+    const wait = Math.ceil((10 * 60 * 1000 - (now - st.stamps[0])) / 60000);
+    return "Batas unduhan: maks 5 unduhan per 10 menit. Coba lagi dalam " + wait + " menit ya.";
+  }
+  return null;
+}
+function dlLimitStart(ctx, kind) {
+  const st = dlLimits.get(dlLimitKey(ctx));
+  if (!st) return;
+  st.active += 1;
+  if (kind === "heavy") st.heavy += 1;
+  st.stamps.push(Date.now());
+  if (kind === "comic") st.comicStamps.push(Date.now());
+}
+function dlLimitUndo(ctx, kind) {
+  const st = dlLimits.get(dlLimitKey(ctx));
+  if (!st) return;
+  st.stamps.pop();
+  if (kind === "comic") st.comicStamps.pop();
+}
+async function runDownloadLimited(ctx, kind, fn) {
+  if (!kind) return fn();
+  const reason = checkDownloadLimit(ctx, kind);
+  if (reason) {
+    await ctx.reply("⛔ " + reason);
+    return true;
+  }
+  dlLimitStart(ctx, kind);
+  let r;
+  try {
+    r = await fn();
+  } finally {
+    const st = dlLimits.get(dlLimitKey(ctx));
+    if (st) {
+      st.active = Math.max(0, st.active - 1);
+      if (kind === "heavy") st.heavy = Math.max(0, st.heavy - 1);
+    }
+  }
+  if (r === null || r === undefined) dlLimitUndo(ctx, kind);
+  return r;
+}
+function extractTitle(html) {
+  const lower = html.toLowerCase();
+  const a = lower.indexOf("<title");
+  if (a === -1) return "";
+  const b = lower.indexOf(">", a);
+  const c = lower.indexOf("</title>", b);
+  if (b === -1 || c === -1) return "";
+  return html.slice(b + 1, c).trim().slice(0, 80);
+}
+const SCRAPER_SAMPLES = [
+  { name: "tiktok", url: "https://www.tiktok.com/", marker: "tiktok" },
+  { name: "youtube", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", marker: "dQw4w9WgXcQ" },
+  { name: "instagram", url: "https://www.instagram.com/", marker: "instagram" },
+  { name: "facebook", url: "https://www.facebook.com/", marker: "facebook" },
+  { name: "x", url: "https://x.com/", marker: "x.com" },
+  { name: "capcut", url: "https://www.capcut.com/", marker: "capcut" },
+  { name: "pinterest", url: "https://www.pinterest.com/", marker: "pinterest" },
+  { name: "spotify", url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", marker: "spotify" },
+  { name: "soundcloud", url: "https://soundcloud.com/", marker: "soundcloud" },
+  { name: "mediafire", url: "https://www.mediafire.com/", marker: "mediafire" },
+  { name: "komiku", url: "https://komiku.org/", marker: "komiku" },
+  { name: "komikindo", url: "https://komikindo.ch/", marker: "komikindo" },
+  { name: "nhentai", url: "https://nhentai.net/api/gallery/1", marker: "title" },
+  { name: "doujin", url: "https://doujin.desu.xxx/", marker: "doujin" }
+];
+async function testScraperOne(sample) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () { ctrl.abort(); }, 15000);
+  try {
+    const res = await fetch(sample.url, { method: "GET", signal: ctrl.signal, redirect: "follow", headers: { "user-agent": "Mozilla/5.0", Range: "bytes=0-200000" } });
+    const body = await res.text();
+    const title = extractTitle(body);
+    const found = body.toLowerCase().indexOf(sample.marker) !== -1;
+    const ok = Boolean(res.ok && title && found);
+    return sample.name + ": " + (ok ? "OK" : "GAGAL") + " - " + (title || "-") + " - " + (found ? "konten ditemukan" : "konten tidak ditemukan");
+  } catch (e) {
+    return sample.name + ": GAGAL - " + String((e && e.message) || e).slice(0, 80);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function runTestScraper(text) {
+  const parts = text.split(" ").filter(function (p) { return p; });
+  const arg = (parts[1] || "all").toLowerCase();
+  let list = SCRAPER_SAMPLES;
+  if (arg !== "all") {
+    list = SCRAPER_SAMPLES.filter(function (s) { return s.name === arg; });
+    if (list.length === 0) return "Platform tidak dikenal: " + arg + ". Pakai: /testscraper [nama_platform|all]";
+  }
+  const lines = ["Hasil /testscraper (" + arg + "):"];
+  for (const sample of list) {
+    lines.push(await testScraperOne(sample));
+  }
+  lines.push("Selesai.");
+  return lines.join(String.fromCharCode(10));
+}
 function normalize(text) {
   let t = (text || "").trim();
   t = t.replace(/^([!./]\w+)@\S+/i, "$1");
@@ -60,7 +192,12 @@ async function onMessage(ctx) {
     } catch {}
   }
 
-  if (text.startsWith("/owner")) {
+  if (text === "/testscraper" || text.indexOf("/testscraper ") === 0) {
+  if (!isOwner(ctx)) return reply("Khusus owner.");
+  return reply(await runTestScraper(text));
+}
+
+if (text.startsWith("/owner")) {
     if (!isOwner(ctx)) return reply("Khusus owner.");
     const sub = text.split(/\s+/)[1] || "";
     if (sub === "stats") {
@@ -128,9 +265,9 @@ async function onMessage(ctx) {
   if (r !== null && r !== undefined) return;
   r = await require("./commands/cookie").handle({ ...ctx, text, isOwner: isOwner(ctx) });
   if (r !== null && r !== undefined) return;
-  r = await require("./commands/comic").handle({ ...ctx, text });
+  r = await runDownloadLimited(ctx, dlKindFor(text), function () { return require("./commands/comic").handle({ ...ctx, text }); });
   if (r !== null && r !== undefined) return;
-  r = await dlCmd.handle({ ...ctx, text });
+  r = await runDownloadLimited(ctx, dlKindFor(text), function () { return dlCmd.handle({ ...ctx, text }); });
   if (r !== null && r !== undefined) return;
   r = await toolsCmd.handle({ ...ctx, text });
   if (r !== null && r !== undefined) return;
@@ -575,6 +712,11 @@ async function main() {
   const ownerChat = (OWNERS.find((o) => o.startsWith("tg:")) || "").slice(3);
   await startWA(onMessage, onFile, { tgBot, ownerChatId: ownerChat });
   require("./core/scheduler").start();
+  attachMonitoring(tgBot);
+  sweepStartup();
+  startSweeper();
+  startHealthCheck();
+  notifyStartup();
   console.log("Bot jalan (Telegram). Prefix: " + PREFIX);
 }
 
