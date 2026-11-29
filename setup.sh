@@ -1,6 +1,4 @@
 #!/bin/bash
-# setup.sh — Menu VPS Elaina AI Bot (Bahasa Indonesia).
-# Jalankan: bash setup.sh
 cd "$(dirname "$0")"
 
 HIJAU='\e[32m'; MERAH='\e[31m'; KUNING='\e[33m'; BIRU='\e[34m'; RESET='\e[0m'
