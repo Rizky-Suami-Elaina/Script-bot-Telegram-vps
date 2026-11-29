@@ -24,6 +24,7 @@
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "dotenv": "^16.6.1",
     "grammy": "^1.33.0",
+    "p-queue": "^6.6.2",
     "pino": "^9.7.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0"
