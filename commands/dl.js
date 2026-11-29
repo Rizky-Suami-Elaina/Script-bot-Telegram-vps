@@ -1,19 +1,5 @@
 "use strict";
 
-// Menu Downloader — semua 28 fitur downloader dari Elaina-MD2 (plugins/downloader-*),
-// dipetakan ke perintah di bot ini (Telegram + WhatsApp, handler ini dipakai keduanya).
-// Mesin unduh utama: yt-dlp + ffmpeg (services/downloader.js).
-// - Link video/sosmed langsung -> yt-dlp (YouTube teruji jalan di cloud ini).
-// - Spotify / Apple Music -> cari judul lewat API publik, audio dari YouTube (ytsearch).
-// - PlayTikTok / Wattpad / Pixiv / Pinterest / MoeWalls / Nekopoi -> API/scraper publik,
-//   sudah dites satu per satu pada 2026-11-24 (lihat catatan di tiap fungsi).
-// - File host (GDrive/MediaFire/Terabox/PixelDrain/Kraken/Sfile) -> resolver sendiri,
-//   karena yt-dlp TIDAK punya extractor untuk mereka (kecuali GDrive).
-// Batasan yang masih ada di cloud ini (bukan di kode): IP proxy diblokir TikTok &
-// Instagram, dan instagramsave.com tidak bisa dijangkau — jadi IG Story/Highlight
-// dan TikTok via yt-dlp akan gagal di sini, tapi jalannya normal di VPS biasa.
-// Semua fungsi memakai global fetch (ikut proxy), bukan https.get langsung.
-
 const dl = require("../services/downloader");
 const fs = require("fs");
 const os = require("os");
@@ -22,8 +8,6 @@ const path = require("path");
 const URL_RE = /https?:\/\/\S+/i;
 const SOSMED_RE = /(youtube\.com|youtu\.be|tiktok\.com|vt\.tiktok|vm\.tiktok|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|dailymotion\.com|vimeo\.com|twitch\.tv|capcut\.com|snackvideo|spotify\.com|drive\.google\.com|mediafire\.com|terabox\.com|pixeldrain\.com|sfile\.mobi|krakenfiles\.com|pinterest\.|pixiv\.net|threads\.net)/i;
 const TMP = process.env.DL_TMP || path.join(os.tmpdir(), "wa-tg-dl");
-
-// key, label, perintah, contoh, audio?, cara pakai
 const PLATFORMS = [
   { key: "ytv", label: "YouTube Video", cmds: ["/ytv", "/ytmp4"], example: "/ytv https://youtu.be/xxxx", asMp3: false, desc: "Unduh video YouTube (MP4)." },
   { key: "yta", label: "YouTube MP3", cmds: ["/yta", "/ytmp3"], example: "/yta https://youtu.be/xxxx", asMp3: true, desc: "Unduh audio YouTube (MP3)." },
@@ -149,18 +133,7 @@ function absUrl(u, base) {
   if (u.startsWith("/")) return new URL(u, base).href;
   return u;
 }
-
-// ---------------------------------------------------------------------------
-// NEKOPOI — alur: /nekopoi <judul> -> cari serial -> tombol daftar episode ->
-// ketuk episode -> kirim videonya (metode tonton dulu, baru link download).
-// Metode tonton: halaman episode punya 3 server stream (playmogo x2, stmpoi);
-// video diambil lewat yt-dlp (dengan impersonate, karena servernya pakai
-// Cloudflare). Kalau stream gagal, fallback ke link download per kualitas
-// (Pixeldrain -> GoFile -> Mp4Upload -> Mirror) yang disembunyikan di balik
-// shortlink ouo.io. Telegram membatasi file bot 50 MB, jadi video di atas
-// 48 MB dipotong jadi beberapa bagian dengan ffmpeg lalu dikirim berurutan.
-// ---------------------------------------------------------------------------
-const NEKO_STORE = new Map(); // id -> { title, episodes, ts }
+const NEKO_STORE = new Map();
 const NEKO_TTL_MS = 30 * 60 * 1000;
 const TG_VIDEO_LIMIT = 48 * 1024 * 1024;
 function nekoStorePut(title, episodes) {
@@ -174,7 +147,6 @@ function nekoStoreGet(id) {
   if (!v || Date.now() - v.ts > NEKO_TTL_MS) { NEKO_STORE.delete(id); return null; }
   return v;
 }
-// Label pendek tombol episode: "Ep 8" dari judul, kalau tidak ketemu pakai nomor urut.
 function shortEpLabel(title, idx) {
   const m = String(title || "").match(/episode\s*(\d+)/i) || String(title || "").match(/\bEp\.?\s*(\d+)/i);
   return m ? "Ep " + m[1] : "Ep " + (idx + 1);
@@ -188,7 +160,6 @@ async function nekoSearch(q) {
     .filter((x) => x.title);
   return { items, thumb };
 }
-// Daftar episode dari halaman serial (bagian "Daftar Episode", kartu .nk-episode-card).
 async function nekoSeriesEpisodes(seriesUrl) {
   const html = await fetchText(seriesUrl);
   const idx = html.indexOf("Daftar Episode");
@@ -198,13 +169,11 @@ async function nekoSeriesEpisodes(seriesUrl) {
   const seen = new Set();
   return eps.filter((e) => e.url && !seen.has(e.url) && seen.add(e.url));
 }
-// Link tonton (iframe stream) dari halaman episode: Server 1/2 playmogo, Server 3 stmpoi.
 function nekoEpisodeStreams(epHtml) {
   const frames = [...epHtml.matchAll(/<iframe[^>]+src="([^"]+)"/g)].map((m) => m[1])
     .filter((u) => /playmogo\.com|stmpoi\.com/i.test(u));
   return [...new Set(frames)];
 }
-// Link download per kualitas dari halaman episode (nama host + shortlink ouo.io).
 function nekoEpisodeDownloads(epHtml) {
   const rows = [...epHtml.matchAll(/class="[^"]*(?:nk-download-row|liner)[^"]*"[\s\S]{0,2000}?<\/div>\s*<\/div>/g)].map((m) => m[0]);
   return rows.map((row) => {
@@ -365,9 +334,6 @@ async function nekoGenreSendPage(ctx, storeId, botPage) {
   buttons.push([{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]);
   return reply({ text: "Genre " + st.name + " — halaman " + (botPage + 1) + ".", buttons });
 }
-// Unduh video dari link tonton lewat yt-dlp (impersonate chrome untuk Cloudflare).
-// Beda dengan dl.download: yang itu tanpa impersonate (YouTube mati kalau pakai
-// impersonate lewat proxy ini), sedangkan host stream Nekopoi justru butuh itu.
 function ytdlpStreamDownload(url, outBase, onProgress) {
   const proxy = process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY;
   const args = [
@@ -406,12 +372,6 @@ function ytdlpStreamDownload(url, outBase, onProgress) {
     });
   });
 }
-// Resolver shortlink ouo.io -> URL asli.
-// Jalur utama: helper Python services/ouo-resolve.py (curl_cffi, impersonasi
-// Chrome) — fetch biasa kena 403 Cloudflare, dan alurnya butuh DUA kali POST
-// form (interstitial -> form kedua -> 302 ke tujuan). Teruji dari VPS
-// 2026-11-24: ouo.io/RXMa2Wa -> gofile.io, ouo.io/b1J8tX -> pixeldrain.
-// Kalau helper tidak ada/gagal, fallback ke logika fetch lama di bawah.
 async function resolveOuoViaHelper(url) {
   const { execFile } = require("child_process");
   const helper = path.join(__dirname, "..", "services", "ouo-resolve.py");
@@ -473,9 +433,6 @@ async function resolveMp4Upload(url) {
   if (!direct) throw new Error("link langsung Mp4Upload tidak ketemu");
   return { fileUrl: direct, fileName: path.basename(direct.split("?")[0]) || "video.mp4" };
 }
-// Cek apakah file benar-benar video (bukan gambar/HTML yang keunduh sebagai .mp4).
-// ffprobe menganggap gambar (PNG) sebagai stream "video", jadi cek magic bytes
-// dulu, lalu pastikan durasi video terbaca (> 0).
 async function isVideoFile(file) {
   try {
     const fd = fs.openSync(file, "r");
@@ -501,8 +458,6 @@ async function isVideoFile(file) {
   });
   return dur > 0;
 }
-// Kirim video ke Telegram/WhatsApp; kalau di atas batas 50 MB bot Telegram,
-// potong jadi beberapa bagian ~45 MB dengan ffmpeg lalu kirim berurutan.
 async function sendVideoFile(ctx, file, caption) {
   const { reply, replyFile } = ctx;
   if (!(await isVideoFile(file))) throw new Error("file yang diunduh bukan video");
@@ -539,9 +494,6 @@ async function sendVideoFile(ctx, file, caption) {
   }
   return parts.length;
 }
-// Unduh satu episode Nekopoi lalu kirim videonya.
-// Urutan: link tonton (yt-dlp) -> link download per resolusi dari 360p naik ke atas
-// (360p -> 480p -> 720p -> ...), semua link di tiap resolusi dicoba sampai ada yang berhasil.
 async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
   const safeTitle = String(epTitle || "episode").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "episode";
   const prog = await progressStart(ctx, "Mengunduh " + epTitle);
@@ -628,7 +580,6 @@ async function nekoDownloadEpisode(ctx, epTitle, epUrl) {
     return;
   }
 }
-// Unduh file langsung ke tmp dengan resume per-chunk (dipakai fallback Nekopoi).
 async function downloadDirectFileRaw(fileUrl, fileName, referer, onProgress) {
   fs.mkdirSync(TMP, { recursive: true });
   const dest = path.join(TMP, fileName);
@@ -662,8 +613,6 @@ async function downloadDirectFileRaw(fileUrl, fileName, referer, onProgress) {
   await new Promise((r) => ws.on("finish", r));
   return dest;
 }
-// Ambil sebagian byte lewat Range, kumpulkan stream meski koneksi diputus di tengah
-// (proxy cloud ini memutus transfer dari beberapa host file setelah ~200-300 KB).
 async function fetchRangeCollect(url, headers, start, end) {
   const r = await fetch(url, { headers: { ...headers, Range: "bytes=" + start + "-" + end }, signal: AbortSignal.timeout(120000) });
   if (r.status !== 206 && r.status !== 200) throw new Error("HTTP " + r.status);
@@ -677,12 +626,9 @@ async function fetchRangeCollect(url, headers, start, end) {
       chunks.push(value);
       total += value.length;
     }
-  } catch { /* koneksi diputus: simpan byte yang sudah sampai */ }
+  } catch { }
   return Buffer.concat(chunks);
 }
-// Unduh file langsung (bukan via yt-dlp) ke tmp lalu kirim. Maks 150 MB.
-// Jalur cepat dulu; kalau badan terpotong (proxy memutus), lanjutkan per 256 KB
-// dengan Range + retry sampai lengkap.
 async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
   const { replyFile } = ctx;
   const safeName = String(fileName || "file").replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) || "file";
@@ -690,7 +636,6 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
   const headers = { ...UA, ...(opts.referer ? { Referer: opts.referer } : {}) };
   let dest = null;
   try {
-    // Ukuran total dari 1 byte pertama.
     let total = 0;
     try {
       const r0 = await fetch(fileUrl, { headers: { ...headers, Range: "bytes=0-0" }, signal: AbortSignal.timeout(30000) });
@@ -706,7 +651,6 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
     const fd = fs.openSync(dest, "w");
     try {
       if (!total) {
-        // Ukuran tidak diketahui: coba unduh penuh sekali jalan.
         const buf = await fetchRangeCollect(fileUrl, headers, 0, dl.MAX_BYTES - 1);
         fs.writeSync(fd, buf);
         total = buf.length;
@@ -730,7 +674,6 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
     } finally { fs.closeSync(fd); }
     if (fs.statSync(dest).size === 0) throw new Error("file kosong");
     if (fs.statSync(dest).size > dl.MAX_BYTES) throw new Error("file di atas 150 MB");
-    // Google Drive kadang mengembalikan halaman HTML (konfirmasi virus scan).
     if (fs.statSync(dest).size < 200000) {
       const head = fs.readFileSync(dest, "utf8").slice(0, 200).toLowerCase();
       if (head.includes("<html")) throw new Error("server mengembalikan halaman web, bukan file. File mungkin butuh konfirmasi/izin.");
@@ -743,9 +686,6 @@ async function downloadDirectFile(ctx, fileUrl, fileName, caption, opts = {}) {
     throw e;
   } finally { dl.safeUnlink(dest); }
 }
-
-// ---- Resolver file host (diport dari plugin Elaina-MD2, tanpa API key orang lain) ----
-// MediaFire: GET halaman -> link .input (download.mediafire.com), nama dari .dl-btn-label.
 async function resolveMediaFire(url) {
   const html = await fetchText(url);
   const dlUrl = (html.match(/<a[^>]+class="input"[^>]*href="([^"]+)"/) || html.match(/class="input"[^>]*href="([^"]+)"/) || [])[1]
@@ -754,14 +694,12 @@ async function resolveMediaFire(url) {
   if (!dlUrl) throw new Error("link download MediaFire tidak ketemu (file mungkin sudah dihapus)");
   return { fileUrl: dlUrl, fileName: name, referer: url };
 }
-// Google Drive: tanpa API key — pakai endpoint uc?export=download (file publik).
 async function resolveGDrive(url) {
   const m = url.match(/\/d\/([^/]+)|open\?id=([^&]+)/);
   const id = m && (m[1] || m[2]);
   if (!id) throw new Error("ID Google Drive tidak ketemu di link");
   return { fileUrl: "https://drive.google.com/uc?export=download&id=" + id, fileName: "gdrive-" + id };
 }
-// Terabox: worker pihak ketiga (sama seperti lib/terabox.js Elaina).
 async function resolveTerabox(url) {
   const shorturl = url.split("/").pop().split("?")[0];
   const info = await fetchJson("https://terabox.hnn.workers.dev/api/get-info?shorturl=" + encodeURIComponent(shorturl) + "&pwd=", 30000);
@@ -777,7 +715,6 @@ async function resolveTerabox(url) {
   if (!dlJson?.downloadLink) throw new Error("link download Terabox tidak ketemu");
   return { fileUrl: dlJson.downloadLink, fileName: first.filename || "terabox-file" };
 }
-// PixelDrain: API resmi, tanpa key.
 async function resolvePixelDrain(url) {
   const m = url.match(/\/u\/([a-zA-Z0-9]+)/);
   if (!m) throw new Error("ID PixelDrain tidak ketemu di link");
@@ -785,7 +722,6 @@ async function resolvePixelDrain(url) {
   if (info?.can_download === false) throw new Error("file PixelDrain tidak bisa diunduh");
   return { fileUrl: "https://pixeldrain.com/api/file/" + m[1], fileName: info?.name || ("pixeldrain-" + m[1]) };
 }
-// KrakenFiles: GET halaman -> <video><source src="//...">.
 async function resolveKraken(url) {
   const html = await fetchText(url);
   const src = (html.match(/<video[^>]*>[\s\S]{0,400}?<source[^>]*src="([^"]+)"/) || html.match(/<source[^>]*src="([^"]+\.mp4[^"]*)"/) || [])[1];
@@ -793,7 +729,6 @@ async function resolveKraken(url) {
   const name = (html.match(/class="coin-name"[^>]*>\s*<h5[^>]*>([^<]+)<\/h5>/) || [])[1]?.trim() || "kraken-file";
   return { fileUrl: absUrl(src, url), fileName: name };
 }
-// Sfile down: GET halaman file -> #download href -> GET halaman itu -> sf = "URL" di <script>.
 async function resolveSfileDown(url) {
   const html = await fetchText(url);
   const fileName = (html.match(/<img[^>]+class="intro"[^>]*alt="([^"]+)"/) || [])[1] || "sfile-file";
@@ -804,8 +739,6 @@ async function resolveSfileDown(url) {
   if (!direct) throw new Error("link langsung Sfile tidak ketemu");
   return { fileUrl: direct, fileName };
 }
-// Sfile search: GET sfile.mobi/search.php -> div.list (cara Elaina). Situsnya sekarang
-// SPA, jadi kalau tidak ada hasil, balas apa adanya.
 async function sfileSearch(ctx, q, page = 1) {
   const html = await fetchText("https://sfile.mobi/search.php?q=" + encodeURIComponent(q) + "&page=" + page);
   const items = [...html.matchAll(/<div[^>]+class="list"[^>]*>[\s\S]{0,600}?<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g)]
@@ -813,9 +746,6 @@ async function sfileSearch(ctx, q, page = 1) {
   if (!items.length) return ctx.reply("Pencarian Sfile tidak menampilkan hasil untuk \"" + q + "\" (situs Sfile sekarang memuat hasil lewat JavaScript). Coba langsung: /sfile down <link sfile>");
   return ctx.reply("Hasil Sfile untuk \"" + q + "\":\n" + items.map((x, i) => (i + 1) + ". " + x.title + "\n   " + x.link).join("\n"));
 }
-// IG Story/Highlight via instagramsave.com (cara plugin Elaina). Catatan: situs ini
-// tidak bisa dijangkau dari cloud ini (koneksi gagal), jadi di sini akan error;
-// di VPS biasa jalurnya bekerja.
 async function igViaSave(ctx, username, action) {
   const { reply, replyFile } = ctx;
   const page = action === "highlight" ? "instagram-highlight-downloader.php" : "instagram-story-downloader.php";
@@ -883,11 +813,6 @@ async function doDownload(ctx, url, asMp3, rangeText) {
     dl.safeUnlink(extra);
   }
 }
-
-// Pencarian lagu -> MP3.
-// ytsearch yt-dlp mengembalikan 0 hasil dari cloud ini (API pencarian YouTube
-// diblokir untuk IP proxy), jadi cari dulu lewat halaman hasil YouTube (fetch
-// biasa bisa), ambil videoId pertama, lalu unduh URL videonya lewat yt-dlp.
 async function searchToMp3(ctx, query) {
   await ctx.reply("Mencari lagu: " + query + "...");
   try {
@@ -907,8 +832,6 @@ async function handleSearch(ctx, p, arg) {
   const url = q.match(URL_RE)?.[0];
 
   if (p.key === "spotify") {
-    // Link Spotify -> ambil judul dari oEmbed, lalu cari audionya.
-    // Kata kunci langsung -> cari audionya.
     let title = q;
     if (url && /spotify\.com/i.test(url)) {
       try {
@@ -928,7 +851,6 @@ async function handleSearch(ctx, p, arg) {
   }
   if (p.key === "playtiktok") {
     if (url) return doDownload(ctx, url, false);
-    // Coba 1: tikwm search (lambat dari cloud ini, timeout 30 dtk).
     try {
       const j = await fetchJson("https://www.tikwm.com/api/feed/search?keywords=" + encodeURIComponent(q) + "&count=5", 30000);
       const v = j?.data?.videos?.[0];
@@ -941,7 +863,6 @@ async function handleSearch(ctx, p, arg) {
         return "done";
       }
     } catch {}
-    // Coba 2: apizell (cara plugin Elaina).
     try {
       const j = await fetchJson("https://apizell.web.id/download/tiktokplay?q=" + encodeURIComponent(q), 20000);
       const vid = j?.data?.[0];
@@ -957,8 +878,6 @@ async function handleSearch(ctx, p, arg) {
   }
   if (p.key === "pinterest") {
     if (url) return doDownload(ctx, url, false);
-    // Pencarian Pinterest lewat API publik Siputzx (BaseSearchResource Pinterest
-    // sudah tidak menerima request cara Elaina — mengembalikan "Invalid Request").
     try {
       const j = await fetchJson("https://api.siputzx.my.id/api/s/pinterest?query=" + encodeURIComponent(q), 20000);
       const list = (j?.data || []).filter((x) => x.image_url || x.video_url).slice(0, 5);
@@ -975,7 +894,6 @@ async function handleSearch(ctx, p, arg) {
   }
   if (p.key === "moewalls") {
     if (url) {
-      // Link halaman moewalls langsung -> ambil videonya.
       try {
         const html = await fetchText(url);
         const video = findMoewallsVideo(html, url);
@@ -983,7 +901,6 @@ async function handleSearch(ctx, p, arg) {
         return sendMoewallsVideo(ctx, video);
       } catch (e) { return reply("Gagal buka link MoeWalls: " + String(e.message || e).slice(0, 120)); }
     }
-    // Cari di moewalls.com/?s= lalu buka halaman detail pertama.
     try {
       const html = await fetchText("https://moewalls.com/?s=" + encodeURIComponent(q));
       const items = [...html.matchAll(/entry-title[\s\S]{0,300}?href="([^"]+)"[^>]*>([^<]{3,80})</g)]
@@ -997,8 +914,6 @@ async function handleSearch(ctx, p, arg) {
     } catch (e) { return reply("Gagal cari MoeWalls: " + String(e.message || e).slice(0, 120)); }
   }
   if (p.key === "nekopoi") {
-    // Cari -> kalau ada halaman serial, tampilkan tombol daftar episode;
-    // kalau tidak, unduh episode pertama langsung.
     try {
       const { items, thumb } = await nekoSearch(q);
       if (!items.length) return reply("Nekopoi tidak ketemu untuk: " + q);
@@ -1025,7 +940,6 @@ async function handleSearch(ctx, p, arg) {
         }
         if (episodes.length === 1) return nekoDownloadEpisode(ctx, episodes[0].title, episodes[0].url);
       }
-      // Tidak ada halaman serial / daftar episode: unduh hasil pertama langsung.
       return nekoDownloadEpisode(ctx, items[0].title, items[0].url);
     } catch (e) { return reply("Gagal cari Nekopoi: " + String(e.message || e).slice(0, 120)); }
   }
@@ -1058,11 +972,9 @@ async function handleSearch(ctx, p, arg) {
     if (url) return resolveAndSendFile(ctx, "sfile", url);
     return reply("Contoh: /sfile search <kata kunci>  atau  /sfile down <url>");
   }
-  // Fallback umum: link langsung lewat yt-dlp.
   if (url) return doDownload(ctx, url, p.asMp3);
   return reply(p.label + "\n" + p.desc + "\nContoh: " + p.example);
 }
-// Cari link video di halaman detail MoeWalls (urutan prioritas dari lib/moewalls.js Elaina).
 function findMoewallsVideo(html, base) {
   const cands = [
     (html.match(/<a[^>]+href="([^"]*\/dl\/4k\/[^"]*)"/) || [])[1],
@@ -1079,7 +991,6 @@ async function sendMoewallsVideo(ctx, videoUrl, title) {
   const dest = await downloadToTmp(videoUrl, "moewalls-" + Date.now() + (isWebm ? ".webm" : ".mp4"));
   try {
     if (isWebm) {
-      // Telegram tidak menerima webm sebagai video; konversi ke MP4 pakai ffmpeg.
       const out = dest.replace(/\.webm$/i, ".mp4");
       try {
         await runFfmpeg(["-y", "-i", dest, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out]);
@@ -1094,7 +1005,6 @@ async function sendMoewallsVideo(ctx, videoUrl, title) {
     return "done";
   } finally { dl.safeUnlink(dest); }
 }
-// Resolver file host -> unduh langsung & kirim (dipakai /gdrive, /mf, /terabox, /pd, /krakendl, /sfile down).
 async function resolveAndSendFile(ctx, kind, url) {
   const { reply } = ctx;
   try {
@@ -1131,8 +1041,6 @@ async function handle(ctx) {
   const seg0 = String(text || "").trim().match(/^\/[^@\s]+/);
   const cmd = (seg0 ? seg0[0] : "").toLowerCase();
   const arg = String(text || "").replace(/^\/\S+\s*/, "").trim();
-
-  // /dlpilih <nama> -> tombol Download: bot siap, pengguna tinggal kirim link/judul/username.
   if (cmd === "/dlpilih") {
     const p = PLATFORMS.find((x) => x.key === arg.toLowerCase());
     if (!p) return reply("Platform tidak dikenal.");
@@ -1144,8 +1052,6 @@ async function handle(ctx) {
     clearDlPending(ctx.userId);
     return reply("Dibatalkan. Ketuk tombol Download lagi kalau mau mengunduh.");
   }
-  // Mode tunggu-input download: kiriman teks biasa (bukan perintah) dipakai sebagai
-  // link/judul/username untuk platform yang dipilih lewat tombol. Perintah lain membatalkannya.
   const raw = String(text || "").trim();
   if (raw && !raw.startsWith("/")) {
     const pend = getDlPending(ctx.userId);
@@ -1161,16 +1067,12 @@ async function handle(ctx) {
     }
   }
   if (raw.startsWith("/")) clearDlPending(ctx.userId);
-
-  // /dlhelp <nama> -> cara pakai satu platform; /dlhelp saja -> daftar semua.
   if (cmd === "/dlhelp") {
     const p = PLATFORMS.find((x) => x.key === arg.toLowerCase());
     if (p && p.key === "nekopoi") return reply({ text: helpText(p), buttons: [[{ text: "📚 Daftar Genre", data: "nekogenres" }], [{ text: "⬅️ Kembali ke Menu", data: "menu:back:2" }]] });
     if (p) return reply(helpText(p));
     return reply("Menu Downloader — pilih platform:\n" + PLATFORMS.map((x) => "• " + x.label + " — " + x.cmds[0] + "  (" + x.example + ")").join("\n") + "\n\nKetik /dlhelp <nama> untuk cara pakai, contoh: /dlhelp tiktok");
   }
-  // /nekodl <id> <nomor> — unduh episode Nekopoi yang dipilih dari tombol.
-  // Nomor dari tombol itu 0-based; kalau diketik manual (1-based) juga diterima.
   if (cmd === "/nekodl") {
     const parts = arg.split(/\s+/).filter(Boolean);
     const id = parts[0] || "";
@@ -1213,8 +1115,6 @@ async function handle(ctx) {
 
   const p = findPlatform(cmd);
   if (!p) return autoHandle(ctx);
-
-  // /sfile down <url> atau /sfile search <query>
   if (p.key === "sfile") {
     if (/^down\s+/i.test(arg)) {
       const u = arg.replace(/^down\s+/i, "").match(URL_RE)?.[0];
@@ -1226,8 +1126,6 @@ async function handle(ctx) {
     if (u) return resolveAndSendFile(ctx, "sfile", u);
     return reply("Contoh: /sfile search <kata kunci>  atau  /sfile down <url>");
   }
-  // IG story/highlight dari username — via instagramsave.com (cara plugin Elaina).
-  // yt-dlp untuk story butuh login, jadi jangan pakai itu di sini.
   if (p.user) {
     const user = arg.replace(/^@/, "").split(/\s+/)[0];
     if (!user) return reply("Contoh: " + p.example);
@@ -1239,7 +1137,6 @@ async function handle(ctx) {
       return reply("Gagal ambil " + (p.key === "igstory" ? "story" : "highlight") + ": " + String(e.message || e).slice(0, 150) + " (instagramsave.com tidak bisa dijangkau dari server ini; di VPS biasa jalurnya bekerja.)");
     }
   }
-  // File host: resolver sendiri dulu (yt-dlp tidak punya extractor untuk mereka).
   if (p.file && ["gdrive", "mediafire", "terabox", "pixeldrain", "krakendl"].includes(p.key)) {
     const m = arg.match(URL_RE) || text.match(URL_RE);
     if (!m) return reply("Contoh: " + p.example);
