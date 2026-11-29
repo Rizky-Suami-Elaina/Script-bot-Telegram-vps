@@ -66,8 +66,6 @@ function runWithProgress(cmd, args, timeoutMs, onProgress) {
 }
 
 async function tiktokFallback(url, onProgress) {
-  // Pakai global fetch (ikut proxy cloud ini); https.get langsung tidak lewat proxy dan gagal.
-  // tikwm lambat dari sini, beri waktu 45 detik.
   const api = "https://www.tikwm.com/api/?url=" + encodeURIComponent(url);
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 45000);
